@@ -4270,6 +4270,10 @@ PRO_ROLE_ID = int(os.environ.get("PRO_ROLE_ID", "0") or 0)
 SITE_INVITE = "discord.gg/searchtag"
 
 PANEL_MODULES = {
+    "discordprofile": {
+        "code": "M-00", "label": "Profil Discord", "desc": "ID / mention → avatar, bannière, badges, création",
+        "items": None, "modal": "discord",
+    },
     "osintprofile": {
         "code": "M-01", "label": "OSINT Profile", "desc": "Username → profil public sur ~20 plateformes",
         "items": None,   # pas de sous-menu : on demande directement le username
@@ -4591,11 +4595,110 @@ async def _run_osint_profile(interaction, username):
     await interaction.followup.send(embed=e)
 
 
+# ── PROFIL DISCORD : ID / mention / pseudo → carte de profil (avatar, bannière, badges, création) ─
+_BADGES = {
+    "staff": "🛡️ Discord Staff", "partner": "🤝 Partenaire", "hypesquad": "🎉 HypeSquad Events",
+    "hypesquad_bravery": "🟣 HypeSquad Bravery", "hypesquad_brilliance": "🟠 HypeSquad Brilliance",
+    "hypesquad_balance": "🟢 HypeSquad Balance", "bug_hunter": "🐛 Bug Hunter",
+    "bug_hunter_level_2": "🐛 Bug Hunter Gold", "early_supporter": "💎 Early Supporter",
+    "verified_bot_developer": "🧑‍💻 Dev de bot vérifié", "early_verified_bot_developer": "🧑‍💻 Early Bot Dev",
+    "active_developer": "🛠️ Développeur actif", "discord_certified_moderator": "🔨 Modérateur certifié",
+    "verified_bot": "✅ Bot vérifié",
+}
+_ID_RE = re.compile(r"\d{17,20}")
+
+
+async def _resolve_discord_user(ident, guild=None):
+    """→ (user | None, message d'erreur | None). Accepte ID, mention <@id>, ou pseudo (serveur courant)."""
+    ident = (ident or "").strip()
+    m = _ID_RE.search(ident)
+    if m:
+        try:
+            return await bot.fetch_user(int(m.group())), None
+        except discord.NotFound:
+            return None, "Aucun utilisateur Discord avec cet ID."
+        except Exception as ex:
+            return None, f"Discord a refusé la requête : `{ex}`"
+    q = ident.lstrip("@").lower()
+    if not q:
+        return None, "Entre un **ID**, une **mention** ou un **pseudo**."
+    if guild:   # pseudo : recherche dans le serveur où tu es (cache, puis requête membres si possible)
+        found = discord.utils.find(lambda mb: q in (mb.name.lower(), mb.display_name.lower(),
+                                                    (mb.global_name or "").lower()), guild.members)
+        if not found:
+            try:
+                res = await asyncio.wait_for(guild.query_members(query=q, limit=5), timeout=5)
+                found = next((mb for mb in res if q in (mb.name.lower(), mb.display_name.lower())), res[0] if res else None)
+            except Exception:
+                found = None
+        if found:
+            try:
+                return await bot.fetch_user(found.id), None   # fetch → bannière + couleur
+            except Exception:
+                return found, None
+    return None, ("Pseudo introuvable sur ce serveur.\n> Discord ne permet pas de retrouver un profil par pseudo "
+                  "en dehors d'un serveur : utilise l'**ID** (mode développeur → clic long → *Copier l'ID*) ou une mention.")
+
+
+def _discord_profile_embed(user, guild=None):
+    shown = getattr(user, "global_name", None) or user.name
+    color = user.accent_color or C["profile"]
+    e = discord.Embed(title=f"👤  {shown}", color=color)
+    e.set_thumbnail(url=user.display_avatar.replace(size=512).url)
+    if getattr(user, "banner", None):
+        e.set_image(url=user.banner.replace(size=1024).url)
+    e.add_field(name="🏷️  Username", value=f"`{user.name}`" + (f"#{user.discriminator}" if getattr(user, "discriminator", "0") not in ("0", None) else ""), inline=True)
+    e.add_field(name="🆔  ID", value=f"`{user.id}`", inline=True)
+    e.add_field(name="🤖  Type", value="Bot" if user.bot else "Utilisateur", inline=True)
+    e.add_field(name="📅  Compte créé", value=f"<t:{int(user.created_at.timestamp())}:D> (<t:{int(user.created_at.timestamp())}:R>)", inline=False)
+    flags = [lbl for k, lbl in _BADGES.items() if getattr(user.public_flags, k, False)]
+    e.add_field(name="🏅  Badges", value="\n".join(flags) if flags else "Aucun badge public", inline=False)
+    if user.accent_color:
+        e.add_field(name="🎨  Couleur de profil", value=f"`{user.accent_color}`", inline=True)
+    if getattr(user, "avatar", None):
+        e.add_field(name="🖼️  Avatar", value=f"[Ouvrir en grand]({user.avatar.replace(size=1024).url})", inline=True)
+    if getattr(user, "banner", None):
+        e.add_field(name="🌄  Bannière", value=f"[Ouvrir en grand]({user.banner.replace(size=1024).url})", inline=True)
+    mb = guild.get_member(user.id) if guild else None
+    if mb and mb.joined_at:
+        e.add_field(name="📥  Sur ce serveur", value=f"Arrivé <t:{int(mb.joined_at.timestamp())}:R>", inline=False)
+    e.set_footer(text="SearchTag · profil Discord public")
+    return e
+
+
+async def _run_discord_profile(interaction, ident):
+    user, err = await _resolve_discord_user(ident, interaction.guild)
+    if not user:
+        await interaction.followup.send(embed=make_embed("❌  Profil introuvable", f"> {err}", C["error"])); return
+    await interaction.followup.send(embed=_discord_profile_embed(user, interaction.guild))
+
+
+@bot.command(name="discord", aliases=["user", "dprofile"])
+async def cmd_discord_profile(ctx, *, cible: str = None):
+    """Profil Discord d'un utilisateur. Usage: +discord <ID | @mention | pseudo>"""
+    if not cible:
+        await ctx.send(embed=_usage("discord <ID | @mention | pseudo>")); return
+    user, err = await _resolve_discord_user(cible, ctx.guild)
+    if not user:
+        await ctx.send(embed=make_embed("❌  Profil introuvable", f"> {err}", C["error"])); return
+    await ctx.send(embed=_discord_profile_embed(user, ctx.guild))
+
+
+class DiscordModal(discord.ui.Modal, title="Profil Discord"):
+    cible = discord.ui.TextInput(label="ID, mention ou pseudo", placeholder="ex: 123456789012345678", max_length=60)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        await interaction.response.defer()
+        await _run_discord_profile(interaction, str(self.cible))
+
+
 class OsintModal(discord.ui.Modal, title="OSINT Profile"):
     username = discord.ui.TextInput(label="Username à rechercher", placeholder="username ou ID Discord (ex: zeus, 123456789012345678)", max_length=39)
 
     async def on_submit(self, interaction: discord.Interaction):
         await interaction.response.defer()
+        if _ID_RE.search(str(self.username)):          # un ID Discord → profil Discord
+            await _run_discord_profile(interaction, str(self.username)); return
         await _run_osint_profile(interaction, str(self.username))
 
 
@@ -4650,7 +4753,7 @@ class ModuleSelect(discord.ui.Select):
         key = self.values[0]
         mod = PANEL_MODULES[key]
         if mod["items"] is None:
-            await interaction.response.send_modal(OsintModal()); return
+            await interaction.response.send_modal(DiscordModal() if mod.get("modal") == "discord" else OsintModal()); return
         view = discord.ui.View(timeout=180)
         view.add_item(SubSelect(key))
         e = discord.Embed(title=f"📁  {mod['label']}", description=f"> {mod['desc']}", color=C["info"])
@@ -4698,6 +4801,7 @@ async def _panel_on_ready():
 
 bot.add_listener(_panel_on_ready, "on_ready")
 HELP_CATEGORIES["admin"]["cmds"].append(("+panel", "Poste le panneau de recherche (bouton + modules)"))
+HELP_CATEGORIES["bot"]["cmds"].append(("+discord <id|@mention|pseudo>", "Profil Discord : avatar, bannière, badges, création"))
 HELP_CATEGORIES["admin"]["cmds"].append(("+tokentest", "Teste USER_TOKEN et affiche la vraie erreur Discord"))
 
 
