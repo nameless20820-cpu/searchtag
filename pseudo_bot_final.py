@@ -4462,7 +4462,20 @@ async def cmd_panel(ctx):
     """Poste le panneau de recherche (admin)."""
     if not is_owner(ctx): return await _deny(ctx)
     banner = discord.File(io.BytesIO(base64.b64decode(BANNER_B64)), filename="searchtag_banner.jpg")
-    await ctx.send(embed=_panel_embed(), view=PanelView(), file=banner)
+    sent = await ctx.send(embed=_panel_embed(), view=PanelView(), file=banner)
+
+    # Anti-doublon : si une ancienne copie du bot tourne encore avec le même token et a posté
+    # son propre panel, on laisse 3 s à son message pour arriver, puis on supprime tous les
+    # autres panels du bot dans ce salon. Seul celui-ci (avec bannière) reste.
+    await asyncio.sleep(3)
+    try:
+        async for m in ctx.channel.history(limit=30):
+            if (m.id != sent.id and m.author.id == bot.user.id and m.embeds
+                    and (m.embeds[0].title or "").startswith("SearchTag — Panel de recherche")):
+                try: await m.delete()
+                except Exception: pass
+    except Exception as ex:
+        print(f"[WARN] nettoyage panels : {ex}", flush=True)
 
 
 async def _panel_on_ready():
