@@ -4226,22 +4226,11 @@ async def _web_osint(request):
     username = re.sub(r"[^A-Za-z0-9_.-]", "", (data.get("username") or "").lstrip("@"))[:39]
     if not username:
         return _json(request, {"error": "username required"}, 400)
-    results = []
-    try:
-        async with aiohttp.ClientSession() as s:
-            async with s.get(f"https://api.github.com/users/{username}",
-                             headers={"User-Agent": "SearchTag-Bot"},
-                             timeout=aiohttp.ClientTimeout(total=6)) as r:
-                if r.status == 200:
-                    d = await r.json()
-                    results.append({"source": "GitHub", "found": True, "url": d.get("html_url"),
-                                    "avatar": d.get("avatar_url"), "name": d.get("name"),
-                                    "bio": d.get("bio"), "followers": d.get("followers")})
-                else:
-                    results.append({"source": "GitHub", "found": False})
-    except Exception as e:
-        results.append({"source": "GitHub", "found": False, "error": str(e)})
-    return _json(request, {"results": results})
+    rows = await _osint_lookup(username)
+    out = [{"source": r["source"], "found": bool(r["found"]), "url": r.get("url"), "avatar": r.get("avatar"),
+            "name": r.get("name"), "bio": r.get("bio"), "followers": r.get("followers"),
+            "variant": r.get("variant"), "unverifiable": r["found"] is None} for r in rows]
+    return _json(request, {"results": out})
 
 
 async def _web_options(request):
@@ -4282,7 +4271,7 @@ SITE_INVITE = "discord.gg/searchtag"
 
 PANEL_MODULES = {
     "osintprofile": {
-        "code": "M-01", "label": "OSINT Profile", "desc": "Username → profil public (GitHub, Reddit)",
+        "code": "M-01", "label": "OSINT Profile", "desc": "Username → profil public sur ~20 plateformes",
         "items": None,   # pas de sous-menu : on demande directement le username
     },
     "username": {
@@ -4354,58 +4343,256 @@ def _modules_embed():
     return discord.Embed(title="🕵️  Modules disponibles", description=lines, color=C["info"])
 
 
+# ── OSINT PROFILE : recherche d'un username sur ~20 plateformes (profils publics) ──────────────
+_OSINT_UA = {
+    "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                   "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"),
+    "Accept": "application/json,text/html;q=0.9,*/*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.9,fr;q=0.8",
+}
+
+
+async def _http(s, method, url, **kw):
+    """→ (status, json|None, texte). status=None si erreur réseau / timeout."""
+    import json as _j
+    try:
+        async with s.request(method, url, timeout=aiohttp.ClientTimeout(total=7), **kw) as r:
+            text = await r.text()
+            try: data = _j.loads(text)
+            except Exception: data = None
+            return r.status, data, text[:5000]
+    except Exception:
+        return None, None, ""
+
+
+def _res(found, url=None, **info):
+    return {"found": found, "url": url, **info}
+
+
+def _by_status(url_tpl, link_tpl, info=None, *, headers=None):
+    """200 → trouvé · 404 → absent · autre → non vérifiable."""
+    async def fn(s, u):
+        st, d, _ = await _http(s, "GET", url_tpl.format(u=u), headers=headers)
+        if st == 200:
+            return _res(True, link_tpl.format(u=u), **(info(d) if (info and d) else {}))
+        return _res(False if st == 404 else None, link_tpl.format(u=u))
+    return fn
+
+
+async def _o_github(s, u):
+    st, d, _ = await _http(s, "GET", f"https://api.github.com/users/{u}")
+    if st == 200 and d:
+        return _res(True, d.get("html_url"), avatar=d.get("avatar_url"), name=d.get("name"),
+                    bio=d.get("bio"), followers=d.get("followers"))
+    return _res(False if st == 404 else None, f"https://github.com/{u}")
+
+
+async def _o_gitlab(s, u):
+    st, d, _ = await _http(s, "GET", f"https://gitlab.com/api/v4/users?username={u}")
+    if st == 200 and isinstance(d, list):
+        if d: return _res(True, d[0].get("web_url"), avatar=d[0].get("avatar_url"), name=d[0].get("name"))
+        return _res(False, f"https://gitlab.com/{u}")
+    return _res(None, f"https://gitlab.com/{u}")
+
+
+async def _o_reddit(s, u):
+    # plusieurs hôtes : Reddit bloque souvent les IP de serveurs sur www, parfois pas sur old.
+    for host in ("old.reddit.com", "www.reddit.com"):
+        st, d, _ = await _http(s, "GET", f"https://{host}/user/{u}/about.json")
+        if st == 200 and d and d.get("data"):
+            dd = d["data"]
+            return _res(True, f"https://reddit.com/u/{u}", name=f"{dd.get('total_karma', 0):,} karma",
+                        avatar=(dd.get("icon_img") or "").split("?")[0] or None)
+        if st == 404:
+            return _res(False, f"https://reddit.com/u/{u}")
+    return _res(None, f"https://reddit.com/u/{u}")
+
+
+async def _o_steam(s, u):
+    st, _, t = await _http(s, "GET", f"https://steamcommunity.com/id/{u}?xml=1")
+    link = f"https://steamcommunity.com/id/{u}"
+    if st == 200 and "<steamID64>" in t:
+        m = re.search(r"<steamID><!\[CDATA\[(.*?)\]\]></steamID>", t)
+        return _res(True, link, name=m.group(1) if m else None)
+    if st == 200 and "could not be found" in t:
+        return _res(False, link)
+    return _res(None, link)
+
+
+async def _o_roblox(s, u):
+    st, d, _ = await _http(s, "POST", "https://users.roblox.com/v1/usernames/users",
+                           json={"usernames": [u], "excludeBannedUsers": False})
+    if st == 200 and d is not None:
+        rows = d.get("data") or []
+        if rows:
+            return _res(True, f"https://www.roblox.com/users/{rows[0]['id']}/profile", name=rows[0].get("displayName"))
+        return _res(False, f"https://www.roblox.com/user.aspx?username={u}")
+    return _res(None, f"https://www.roblox.com/user.aspx?username={u}")
+
+
+async def _o_minecraft(s, u):
+    st, d, _ = await _http(s, "GET", f"https://api.minecraftservices.com/minecraft/profile/lookup/name/{u}")
+    link = f"https://namemc.com/profile/{u}"
+    if st == 200 and d: return _res(True, link, name=d.get("name"))
+    return _res(False if st == 404 else None, link)
+
+
+async def _o_keybase(s, u):
+    st, d, _ = await _http(s, "GET", f"https://keybase.io/_/api/1.0/user/lookup.json?usernames={u}")
+    link = f"https://keybase.io/{u}"
+    if st == 200 and d:
+        them = d.get("them") or [None]
+        return _res(bool(them and them[0]), link)
+    return _res(None, link)
+
+
+async def _o_hn(s, u):
+    st, _, t = await _http(s, "GET", f"https://hacker-news.firebaseio.com/v0/user/{u}.json")
+    link = f"https://news.ycombinator.com/user?id={u}"
+    if st == 200: return _res(t.strip() != "null", link)
+    return _res(None, link)
+
+
+async def _o_twitch(s, u):
+    st, _, t = await _http(s, "GET", f"https://decapi.me/twitch/id/{u}")
+    link = f"https://twitch.tv/{u}"
+    if st == 200:
+        t = t.strip()
+        if t.isdigit(): return _res(True, link)
+        if "not found" in t.lower(): return _res(False, link)
+    return _res(None, link)
+
+
+async def _o_bluesky(s, u):
+    actor = u if "." in u else f"{u}.bsky.social"
+    st, d, _ = await _http(s, "GET", f"https://public.api.bsky.app/xrpc/app.bsky.actor.getProfile?actor={actor}")
+    link = f"https://bsky.app/profile/{actor}"
+    if st == 200 and d:
+        return _res(True, link, avatar=d.get("avatar"), name=d.get("displayName"), bio=d.get("description"),
+                    followers=d.get("followersCount"))
+    return _res(False if st == 400 else None, link)
+
+
+async def _o_wikipedia(s, u):
+    st, d, _ = await _http(s, "GET", f"https://en.wikipedia.org/w/api.php?action=query&list=users&ususers={u}&format=json")
+    link = f"https://en.wikipedia.org/wiki/User:{u}"
+    try:
+        row = d["query"]["users"][0]
+        return _res("userid" in row, link)
+    except Exception:
+        return _res(None, link)
+
+
+async def _o_discord(s, u):
+    """Discord : ID (17-20 chiffres) → profil public via l'API du bot ; sinon → pseudo pris / libre."""
+    if u.isdigit() and 17 <= len(u) <= 20:
+        if not BOT_TOKEN:
+            return _res(None, f"https://discord.com/users/{u}")
+        st, d, _ = await _http(s, "GET", f"https://discord.com/api/v10/users/{u}",
+                               headers={"Authorization": f"Bot {BOT_TOKEN}"})
+        link = f"https://discord.com/users/{u}"
+        if st == 200 and d:
+            created = datetime.fromtimestamp(((int(u) >> 22) + 1420070400000) / 1000).strftime("%d/%m/%Y")
+            av = (f"https://cdn.discordapp.com/avatars/{u}/{d['avatar']}.png?size=256" if d.get("avatar") else None)
+            return _res(True, link, avatar=av, name=d.get("global_name") or d.get("username"),
+                        bio=f"@{d.get('username')} · compte créé le {created}")
+        return _res(False if st == 404 else None, link)
+    name = u.lower()
+    if not USER_TOKEN or not is_valid(name):
+        return _res(None, None)
+    r = await check_available(s, name)          # True = libre · False = pris · str/None = indéterminé
+    if r is True:  return _res(False, None)
+    if r is False: return _res(True, None, name=f"pseudo `{name}` utilisé (propriétaire non identifiable)")
+    return _res(None, None)
+
+
+_OSINT_SOURCES = [
+    ("Discord", _o_discord), ("GitHub", _o_github), ("GitLab", _o_gitlab), ("Reddit", _o_reddit), ("Steam", _o_steam),
+    ("Roblox", _o_roblox), ("Minecraft", _o_minecraft), ("Twitch", _o_twitch), ("Bluesky", _o_bluesky),
+    ("Keybase", _o_keybase), ("Hacker News", _o_hn), ("Wikipedia", _o_wikipedia),
+    ("Codeberg", _by_status("https://codeberg.org/api/v1/users/{u}", "https://codeberg.org/{u}",
+                            lambda d: {"avatar": d.get("avatar_url"), "name": d.get("full_name") or None})),
+    ("Chess.com", _by_status("https://api.chess.com/pub/player/{u}", "https://www.chess.com/member/{u}",
+                             lambda d: {"avatar": d.get("avatar"), "name": d.get("name")})),
+    ("Lichess", _by_status("https://lichess.org/api/user/{u}", "https://lichess.org/@/{u}")),
+    ("Dev.to", _by_status("https://dev.to/api/users/by_username?url={u}", "https://dev.to/{u}",
+                          lambda d: {"avatar": d.get("profile_image"), "name": d.get("name")})),
+    ("Docker Hub", _by_status("https://hub.docker.com/v2/users/{u}/", "https://hub.docker.com/u/{u}")),
+    ("Scratch", _by_status("https://api.scratch.mit.edu/users/{u}", "https://scratch.mit.edu/users/{u}")),
+    ("Mastodon", _by_status("https://mastodon.social/api/v1/accounts/lookup?acct={u}", "https://mastodon.social/@{u}",
+                            lambda d: {"avatar": d.get("avatar"), "name": d.get("display_name") or None,
+                                       "followers": d.get("followers_count")})),
+]
+
+
+async def _osint_lookup(username):
+    """Cherche `username` sur toutes les sources ; si rien, retente avec des variantes (minuscules, sans . _ -)."""
+    async def run(s, name):
+        async def one(label, fn):
+            try:
+                r = await fn(s, name)
+            except Exception:
+                r = _res(None)
+            r["source"], r["variant"] = label, name
+            return r
+        return await asyncio.gather(*[one(l, f) for l, f in _OSINT_SOURCES])
+
+    async with aiohttp.ClientSession(headers=_OSINT_UA) as s:
+        results = list(await run(s, username))
+        if not any(r["found"] for r in results):
+            low = username.lower()
+            for v in dict.fromkeys([low, re.sub(r"[._-]", "", low)]):
+                if v and v != username and len(v) >= 2:
+                    extra = [r for r in await run(s, v) if r["found"]]
+                    results.extend(extra)
+    return results
+
+
+_OSINT_LINKS = [("Instagram", "https://instagram.com/{u}"), ("TikTok", "https://tiktok.com/@{u}"),
+                ("YouTube", "https://youtube.com/@{u}"), ("X", "https://x.com/{u}"),
+                ("Snapchat", "https://snapchat.com/add/{u}"), ("Pinterest", "https://pinterest.com/{u}"),
+                ("SoundCloud", "https://soundcloud.com/{u}"), ("Telegram", "https://t.me/{u}")]
+
+
 async def _run_osint_profile(interaction, username):
     username = re.sub(r"[^A-Za-z0-9_.-]", "", username.strip().lstrip("@"))[:39]
     if not username:
         await interaction.followup.send("⚠️ Username invalide.", ephemeral=True); return
-    e = discord.Embed(title=f"🔎  Profil — {username}", color=C["profile"])
-    headers = {"User-Agent": "SearchTag-Bot/1.0"}
-    async with aiohttp.ClientSession(headers=headers) as s:
-        # GitHub
-        try:
-            async with s.get(f"https://api.github.com/users/{username}", timeout=aiohttp.ClientTimeout(total=6)) as r:
-                if r.status == 200:
-                    d = await r.json()
-                    bits = [f"[{d.get('login')}]({d.get('html_url')})"]
-                    if d.get("name"): bits.append(d["name"])
-                    if d.get("bio"): bits.append(f"_{d['bio'][:120]}_")
-                    bits.append(f"{d.get('followers', 0)} followers · {d.get('public_repos', 0)} repos")
-                    e.add_field(name="🐙  GitHub ✅", value="\n".join(bits), inline=False)
-                    if d.get("avatar_url"): e.set_thumbnail(url=d["avatar_url"])
-                elif r.status == 404:
-                    e.add_field(name="🐙  GitHub", value="❌ introuvable", inline=True)
-                else:
-                    e.add_field(name="🐙  GitHub", value=f"⚠️ indisponible ({r.status})", inline=True)
-        except Exception:
-            e.add_field(name="🐙  GitHub", value="⚠️ indisponible", inline=True)
-        # Reddit
-        try:
-            async with s.get(f"https://www.reddit.com/user/{username}/about.json", timeout=aiohttp.ClientTimeout(total=6)) as r:
-                if r.status == 200:
-                    d = (await r.json()).get("data", {})
-                    created = datetime.fromtimestamp(d.get("created_utc", 0)).strftime("%d/%m/%Y") if d.get("created_utc") else "?"
-                    e.add_field(name="👽  Reddit ✅",
-                                value=f"[u/{username}](https://reddit.com/u/{username})\n{d.get('total_karma', 0):,} karma · depuis {created}",
-                                inline=False)
-                elif r.status == 404:
-                    e.add_field(name="👽  Reddit", value="❌ introuvable", inline=True)
-                else:
-                    e.add_field(name="👽  Reddit", value=f"⚠️ indisponible ({r.status})", inline=True)
-        except Exception:
-            e.add_field(name="👽  Reddit", value="⚠️ indisponible", inline=True)
-    # Autres plateformes : simples liens à ouvrir (non vérifiés automatiquement)
-    links = [("Twitch", f"https://twitch.tv/{username}"), ("Steam", f"https://steamcommunity.com/id/{username}"),
-             ("Instagram", f"https://instagram.com/{username}"), ("TikTok", f"https://tiktok.com/@{username}"),
-             ("YouTube", f"https://youtube.com/@{username}"), ("X", f"https://x.com/{username}"),
-             ("GitLab", f"https://gitlab.com/{username}"), ("Telegram", f"https://t.me/{username}")]
-    e.add_field(name="🔗  Autres plateformes (à vérifier)",
-                value=" · ".join(f"[{n}]({u})" for n, u in links), inline=False)
+    results = await _osint_lookup(username)
+    hits  = [r for r in results if r["found"]]
+    nones = sorted({r["source"] for r in results if r["found"] is False and r["variant"] == username})
+    blind = sorted({r["source"] for r in results if r["found"] is None})
+    total = len(_OSINT_SOURCES)
+
+    e = discord.Embed(title=f"🔎  Profil — {username}", color=C["profile"] if hits else C["warn"])
+    if hits:
+        lines = []
+        for r in hits:
+            line = f"✅ **[{r['source']}]({r['url']})**" if r.get("url") else f"✅ **{r['source']}**"
+            if r.get("variant") != username: line += f" _(variante `{r['variant']}`)_"
+            if r.get("name"):      line += f" — {str(r['name'])[:40]}"
+            if r.get("followers") is not None: line += f" · {r['followers']:,} abonnés"
+            if r.get("bio"):       line += f"\n> _{str(r['bio'])[:100]}_"
+            lines.append(line)
+        e.description = f"**{len(hits)} compte(s) trouvé(s)** sur {total} sources vérifiées\n\n" + "\n".join(lines)
+        avatar = next((r["avatar"] for r in hits if r.get("avatar")), None)
+        if avatar: e.set_thumbnail(url=avatar)
+    else:
+        e.description = (f"Aucun compte public trouvé pour `{username}` sur **{total - len(blind)}** sources vérifiées "
+                         f"(variantes testées aussi).\n> Le pseudo n'existe peut-être sur aucune de ces plateformes.")
+    if nones:
+        e.add_field(name=f"❌  Pas de compte ({len(nones)})", value=", ".join(nones)[:1000], inline=False)
+    if blind:
+        e.add_field(name=f"⚠️  Non vérifiable depuis le serveur ({len(blind)})",
+                    value=", ".join(blind)[:1000] + "\n> Ouvre le lien à la main si besoin.", inline=False)
+    e.add_field(name="🔗  À vérifier à la main (login requis)",
+                value=" · ".join(f"[{n}]({u.format(u=username)})" for n, u in _OSINT_LINKS), inline=False)
     e.set_footer(text="SearchTag · profils publics uniquement")
     await interaction.followup.send(embed=e)
 
 
 class OsintModal(discord.ui.Modal, title="OSINT Profile"):
-    username = discord.ui.TextInput(label="Username à rechercher", placeholder="ex: zeus", max_length=39)
+    username = discord.ui.TextInput(label="Username à rechercher", placeholder="username ou ID Discord (ex: zeus, 123456789012345678)", max_length=39)
 
     async def on_submit(self, interaction: discord.Interaction):
         await interaction.response.defer()
