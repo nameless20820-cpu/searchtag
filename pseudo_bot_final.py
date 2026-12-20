@@ -4247,6 +4247,233 @@ bot.add_listener(_web_on_ready, "on_ready")
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
+#  🔎 PANEL DE RECHERCHE (style « Lance une recherche » → « Sélectionne un module… »)
+#  Mêmes modules que le site : M-01 OSINT Profile · M-02 Username · M-03 Vanity · M-04 Rare
+#  +panel  (admin) → poste le panneau avec le bouton. Variable optionnelle PRO_ROLE_ID
+#  pour réserver M-04 Rare à un rôle (comme le badge PRO du site).
+# ═══════════════════════════════════════════════════════════════════════════════
+PRO_ROLE_ID = int(os.environ.get("PRO_ROLE_ID", "0") or 0)
+SITE_INVITE = "discord.gg/ojailbreaks"
+
+PANEL_MODULES = {
+    "osintprofile": {
+        "code": "M-01", "label": "OSINT Profile", "desc": "Username → profil public (GitHub, Reddit)",
+        "items": None,   # pas de sous-menu : on demande directement le username
+    },
+    "username": {
+        "code": "M-02", "label": "Username", "desc": "Dictionnaires, langues & thèmes",
+        "items": [
+            ("meaningfr", "🇫🇷 Mots français"), ("meaningen", "🇬🇧 Mots anglais"), ("meaningmix", "🌐 Mix FR + EN"),
+            ("short", "⚡ Courts (3-5 chars)"), ("og", "👑 OG (4-6 chars)"), ("og3", "👑 OG 3 chars"),
+            ("aesthetic", "✨ Aesthetic"), ("leet", "💻 L33t"), ("underscore", "〰️ Underscore"),
+            ("frshort", "⚡🇫🇷 FR courts"), ("enshort", "⚡🇬🇧 EN courts"),
+            ("mythologie", "🏛️ Mythologie"), ("astro", "🔭 Astro"), ("nature", "🌿 Nature"), ("animal", "🐾 Animaux"),
+            ("food", "🍜 Food"), ("sport", "🏆 Sport"), ("science", "⚗️ Science"), ("music", "🎵 Musique"),
+            ("game", "🎮 Gaming"), ("pirate", "🏴‍☠️ Pirates"), ("cyber", "💻 Cyber"), ("magic", "🔮 Magie"),
+        ],
+    },
+    "vanity": {
+        "code": "M-03", "label": "Vanity", "desc": "Liens discord.gg/ disponibles",
+        "items": [
+            ("vanityfr", "🇫🇷 Vanity FR"), ("vanityen", "🇬🇧 Vanity EN"), ("vanitymix", "🌐 Vanity Mix"),
+            ("vanitycity", "🏙️ Vanity villes"), ("vanityshort", "⚡ Vanity courtes (3-5)"),
+            ("vanityog", "👑 Vanity OG"), ("vanitymyth", "🏛️ Vanity mythes"), ("vanitycolor", "🎨 Vanity couleurs"),
+        ],
+    },
+    "rare": {
+        "code": "M-04", "label": "Rare (PRO)", "desc": "Vitesse, volume & sweeps exhaustifs",
+        "items": [
+            ("checkrare", "💎 Rare 3-5 chars"), ("turbo", "⚡⚡ Turbo (0.1s)"), ("hyper", "🚀 Hyper (0.15s)"),
+            ("flash", "⚡ Flash (0.2s)"), ("rapid", "🏃 Rapid (0.25s)"), ("snail", "🐌 Snail (1s)"),
+            ("crawl", "🐢 Crawl (2s)"), ("burst", "💥 Burst (50)"), ("blitz", "⚡⚡ Blitz (100)"),
+            ("deep", "🔬 Deep (200)"), ("mega", "💪 Mega (300)"), ("ultra", "⚡ Ultra (400)"),
+            ("4cfull", "🗺️ Sweep 4C"), ("5cfull", "🗺️ Sweep 5C"), ("6cfull", "🗺️ Sweep 6C"),
+            ("4ful", "🔀 Sweep COMBO4"), ("5ful", "🔀 Sweep COMBO5"), ("6ful", "🔀 Sweep COMBO6"),
+        ],
+    },
+}
+
+
+class _PanelCtx:
+    """Mini-contexte : les commandes existantes (ctx.send / ctx.author / ctx.channel) marchent telles quelles."""
+    def __init__(self, interaction):
+        self.interaction = interaction
+        self.author  = interaction.user
+        self.channel = interaction.channel
+        self.guild   = interaction.guild
+        self.bot     = bot
+
+    async def send(self, *args, **kwargs):
+        return await self.interaction.followup.send(*args, wait=True, **kwargs)
+
+
+def _panel_embed():
+    e = discord.Embed(title="SearchTag — Panel de recherche", color=C["info"])
+    e.add_field(name="🔔  Utilisation responsable",
+                value="> Respectez les CGU de Discord et des plateformes interrogées.\n"
+                      "> Aucune donnée privée n'est collectée : uniquement des profils publics et la disponibilité de pseudos.",
+                inline=False)
+    e.add_field(name="🟢  Services",
+                value="```\n● En ligne\n```" if USER_TOKEN else "```\n● En ligne · check pseudos : USER_TOKEN manquant\n```",
+                inline=False)
+    e.add_field(name="📁  Outils",
+                value=f"```\nOSINT Profile · Username · Vanity · Rare\n{len(ALL_FR):,} mots FR · {len(ALL_EN):,} mots EN · {len(THEMES)} thèmes\n```",
+                inline=False)
+    e.set_footer(text=SITE_INVITE)
+    return e
+
+
+def _modules_embed():
+    lines = "\n".join(f"├ **{m['label']}** — {m['desc']}" for m in PANEL_MODULES.values())
+    return discord.Embed(title="🕵️  Modules disponibles", description=lines, color=C["info"])
+
+
+async def _run_osint_profile(interaction, username):
+    username = re.sub(r"[^A-Za-z0-9_.-]", "", username.strip().lstrip("@"))[:39]
+    if not username:
+        await interaction.followup.send("⚠️ Username invalide.", ephemeral=True); return
+    e = discord.Embed(title=f"🔎  Profil — {username}", color=C["profile"])
+    headers = {"User-Agent": "SearchTag-Bot/1.0"}
+    async with aiohttp.ClientSession(headers=headers) as s:
+        # GitHub
+        try:
+            async with s.get(f"https://api.github.com/users/{username}", timeout=aiohttp.ClientTimeout(total=6)) as r:
+                if r.status == 200:
+                    d = await r.json()
+                    bits = [f"[{d.get('login')}]({d.get('html_url')})"]
+                    if d.get("name"): bits.append(d["name"])
+                    if d.get("bio"): bits.append(f"_{d['bio'][:120]}_")
+                    bits.append(f"{d.get('followers', 0)} followers · {d.get('public_repos', 0)} repos")
+                    e.add_field(name="🐙  GitHub ✅", value="\n".join(bits), inline=False)
+                    if d.get("avatar_url"): e.set_thumbnail(url=d["avatar_url"])
+                elif r.status == 404:
+                    e.add_field(name="🐙  GitHub", value="❌ introuvable", inline=True)
+                else:
+                    e.add_field(name="🐙  GitHub", value=f"⚠️ indisponible ({r.status})", inline=True)
+        except Exception:
+            e.add_field(name="🐙  GitHub", value="⚠️ indisponible", inline=True)
+        # Reddit
+        try:
+            async with s.get(f"https://www.reddit.com/user/{username}/about.json", timeout=aiohttp.ClientTimeout(total=6)) as r:
+                if r.status == 200:
+                    d = (await r.json()).get("data", {})
+                    created = datetime.fromtimestamp(d.get("created_utc", 0)).strftime("%d/%m/%Y") if d.get("created_utc") else "?"
+                    e.add_field(name="👽  Reddit ✅",
+                                value=f"[u/{username}](https://reddit.com/u/{username})\n{d.get('total_karma', 0):,} karma · depuis {created}",
+                                inline=False)
+                elif r.status == 404:
+                    e.add_field(name="👽  Reddit", value="❌ introuvable", inline=True)
+                else:
+                    e.add_field(name="👽  Reddit", value=f"⚠️ indisponible ({r.status})", inline=True)
+        except Exception:
+            e.add_field(name="👽  Reddit", value="⚠️ indisponible", inline=True)
+    # Autres plateformes : simples liens à ouvrir (non vérifiés automatiquement)
+    links = [("Twitch", f"https://twitch.tv/{username}"), ("Steam", f"https://steamcommunity.com/id/{username}"),
+             ("Instagram", f"https://instagram.com/{username}"), ("TikTok", f"https://tiktok.com/@{username}"),
+             ("YouTube", f"https://youtube.com/@{username}"), ("X", f"https://x.com/{username}"),
+             ("GitLab", f"https://gitlab.com/{username}"), ("Telegram", f"https://t.me/{username}")]
+    e.add_field(name="🔗  Autres plateformes (à vérifier)",
+                value=" · ".join(f"[{n}]({u})" for n, u in links), inline=False)
+    e.set_footer(text="SearchTag · profils publics uniquement")
+    await interaction.followup.send(embed=e)
+
+
+class OsintModal(discord.ui.Modal, title="OSINT Profile"):
+    username = discord.ui.TextInput(label="Username à rechercher", placeholder="ex: zeus", max_length=39)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        await interaction.response.defer()
+        await _run_osint_profile(interaction, str(self.username))
+
+
+class CountModal(discord.ui.Modal):
+    count = discord.ui.TextInput(label="Nombre de résultats (1-30)", default="15", required=False, max_length=2)
+
+    def __init__(self, cmd_name, label):
+        super().__init__(title=label[:45])
+        self.cmd_name = cmd_name
+
+    async def on_submit(self, interaction: discord.Interaction):
+        try:
+            n = max(1, min(int(str(self.count).strip() or "15"), 30))
+        except ValueError:
+            n = 15
+        cmd = bot.get_command(self.cmd_name)
+        if cmd is None:
+            await interaction.response.send_message("⚠️ Commande introuvable.", ephemeral=True); return
+        await interaction.response.defer()
+        arg = str(n) if self.cmd_name.endswith("ful") else n   # les sweeps attendent une str
+        try:
+            await cmd.callback(_PanelCtx(interaction), arg)
+        except Exception as ex:
+            traceback.print_exc()
+            await interaction.followup.send(f"❌ Erreur : `{ex}`", ephemeral=True)
+
+
+class SubSelect(discord.ui.Select):
+    def __init__(self, module_key):
+        self.module_key = module_key
+        items = PANEL_MODULES[module_key]["items"]
+        self.labels = dict(items)
+        super().__init__(placeholder="Choisis une recherche…",
+                         options=[discord.SelectOption(label=l[:100], value=v) for v, l in items][:25])
+
+    async def callback(self, interaction: discord.Interaction):
+        if self.module_key == "rare" and PRO_ROLE_ID:
+            roles = getattr(interaction.user, "roles", [])
+            if not any(r.id == PRO_ROLE_ID for r in roles):
+                await interaction.response.send_message("🔒 Module réservé aux membres **PRO**.", ephemeral=True); return
+        name = self.values[0]
+        await interaction.response.send_modal(CountModal(name, self.labels.get(name, name)))
+
+
+class ModuleSelect(discord.ui.Select):
+    def __init__(self):
+        super().__init__(placeholder="Sélectionne un module…",
+                         options=[discord.SelectOption(label=m["label"], value=k, description=m["desc"][:100], emoji="📁")
+                                  for k, m in PANEL_MODULES.items()])
+
+    async def callback(self, interaction: discord.Interaction):
+        key = self.values[0]
+        mod = PANEL_MODULES[key]
+        if mod["items"] is None:
+            await interaction.response.send_modal(OsintModal()); return
+        view = discord.ui.View(timeout=180)
+        view.add_item(SubSelect(key))
+        e = discord.Embed(title=f"📁  {mod['label']}", description=f"> {mod['desc']}", color=C["info"])
+        await interaction.response.edit_message(embed=e, view=view)
+
+
+class PanelView(discord.ui.View):
+    def __init__(self):
+        super().__init__(timeout=None)   # persistant : survit aux redémarrages
+
+    @discord.ui.button(label="Lance une recherche", emoji="🔎", style=discord.ButtonStyle.primary,
+                       custom_id="searchtag:panel:start")
+    async def start(self, interaction: discord.Interaction, button: discord.ui.Button):
+        view = discord.ui.View(timeout=180)
+        view.add_item(ModuleSelect())
+        await interaction.response.send_message(embed=_modules_embed(), view=view, ephemeral=True)
+
+
+@bot.command(name="panel", aliases=["searchpanel"])
+async def cmd_panel(ctx):
+    """Poste le panneau de recherche (admin)."""
+    if not is_owner(ctx): return await _deny(ctx)
+    await ctx.send(embed=_panel_embed(), view=PanelView())
+
+
+async def _panel_on_ready():
+    if not getattr(bot, "_panel_view_added", False):
+        bot._panel_view_added = True
+        bot.add_view(PanelView())
+
+
+bot.add_listener(_panel_on_ready, "on_ready")
+HELP_CATEGORIES["admin"]["cmds"].append(("+panel", "Poste le panneau de recherche (bouton + modules)"))
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
 #  🚀 LANCEMENT
 # ═══════════════════════════════════════════════════════════════════════════════
 
