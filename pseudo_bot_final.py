@@ -35,8 +35,8 @@ for _fname, _url in _WORDLISTS.items():
             print(f"[WARN] {_fname} : {_e}")
 
 # ── CONFIG ────────────────────────────────────────────────────────────────────
-BOT_TOKEN   = os.environ.get("BOT_TOKEN",  "").strip()
-USER_TOKEN  = os.environ.get("USER_TOKEN", "").strip()
+BOT_TOKEN   = os.environ.get("MTU3NDAyNjY2MDEwODQzNTQ3Ng.G-3_H8.eBGCZwm3R8I24FOTzvR3dm0GuANwo7xgdK8TI4",  "").strip()
+USER_TOKEN  = os.environ.get("MjU3MDE0NDAzMDQ2NzAzMTA0.GEZCsl.CGN9s1vd90HGurqB8zw", "").strip()
 CHECK_DELAY = 0.3
 MAX_RESULTS = 15
 PARALLEL    = 5
