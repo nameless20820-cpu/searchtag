@@ -1,0 +1,1551 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>SearchTag — Scanner tactique</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Cormorant+Garamond:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#07040d; --panel:#110a20; --panel2:#160d28;
+  --line:rgba(155,105,255,.14); --line2:rgba(155,105,255,.28);
+  --violet:#a855f7; --violet2:#8b5cf6; --violet-bright:#c084fc;
+  --green:#22c55e; --amber:#f59e0b; --red:#ef4444;
+  --text:#e9e2f5; --muted:#8b7fa8; --dim:#5a4f75;
+  --mono:'JetBrains Mono',ui-monospace,monospace;
+  --sans:'Inter',system-ui,-apple-system,sans-serif;
+  --serif:'Cormorant Garamond',Georgia,serif;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{font-family:var(--sans);background:var(--bg);color:var(--text);overflow-x:hidden;line-height:1.5;-webkit-font-smoothing:antialiased}
+body::before{content:'';position:fixed;inset:0;pointer-events:none;z-index:0;
+  background:
+    radial-gradient(900px 500px at 15% -10%,rgba(168,85,247,.16),transparent 60%),
+    radial-gradient(700px 400px at 90% 20%,rgba(139,92,246,.10),transparent 65%),
+    linear-gradient(180deg,#07040d 0%,#0a0512 40%,#07040d 100%)}
+body::after{content:'';position:fixed;inset:0;pointer-events:none;z-index:0;
+  background-image:
+    linear-gradient(rgba(168,85,247,.045) 1px,transparent 1px),
+    linear-gradient(90deg,rgba(168,85,247,.045) 1px,transparent 1px);
+  background-size:44px 44px;
+  mask-image:radial-gradient(ellipse 80% 60% at 50% 30%,#000 40%,transparent 100%);
+  -webkit-mask-image:radial-gradient(ellipse 80% 60% at 50% 30%,#000 40%,transparent 100%)}
+.wrap{position:relative;z-index:1;max-width:560px;margin:0 auto;padding:0 18px 80px}
+
+.topbar{display:flex;align-items:center;justify-content:space-between;padding:14px 0;
+  border-bottom:1px solid var(--line);font-family:var(--mono);font-size:10px;
+  letter-spacing:.14em;text-transform:uppercase;color:var(--dim)}
+.topbar .status{display:flex;align-items:center;gap:6px;color:var(--green)}
+.topbar .dot{width:6px;height:6px;border-radius:50%;background:var(--green);
+  box-shadow:0 0 8px var(--green);animation:pulse 2s infinite}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.35}}
+.topbar .right{display:flex;align-items:center;gap:10px}
+.topbar .auth-btn{padding:5px 10px;border-radius:8px;border:1px solid var(--line2);
+  background:rgba(168,85,247,.10);color:var(--violet-bright);cursor:pointer;
+  font-family:var(--mono);font-size:9.5px;letter-spacing:.1em}
+.topbar .auth-btn:hover{background:var(--violet);color:#fff}
+
+.brand{display:flex;align-items:center;gap:11px;margin:24px 0 18px}
+.brand-logo{width:42px;height:42px;border-radius:12px;
+  background:linear-gradient(135deg,var(--violet),var(--violet2));
+  display:grid;place-items:center;color:#fff;
+  box-shadow:0 0 22px rgba(168,85,247,.45)}
+.brand-logo svg{width:20px;height:20px}
+.brand-name{font-size:20px;font-weight:800;letter-spacing:-.02em}
+.brand-name span{color:var(--violet-bright)}
+
+.nav{display:flex;gap:9px;margin-bottom:26px;flex-wrap:wrap}
+.nav-pill{display:flex;align-items:center;gap:7px;padding:9px 16px;border-radius:14px;
+  background:rgba(20,12,36,.75);border:1px solid var(--line);font-size:12.5px;
+  font-weight:500;color:var(--muted);cursor:pointer;transition:all .18s;white-space:nowrap}
+.nav-pill:hover{border-color:var(--line2);color:var(--text)}
+.nav-pill.active{background:linear-gradient(135deg,var(--violet),var(--violet2));
+  border-color:transparent;color:#fff;font-weight:600;
+  box-shadow:0 0 24px rgba(168,85,247,.5)}
+
+.pill-tag{display:inline-flex;align-items:center;gap:8px;padding:7px 14px;border-radius:100px;
+  background:rgba(168,85,247,.07);border:1px solid var(--line2);
+  font-family:var(--mono);font-size:10px;letter-spacing:.16em;text-transform:uppercase;
+  color:var(--violet-bright);margin-bottom:16px}
+.pill-tag .tdot{width:5px;height:5px;border-radius:50%;background:var(--violet-bright);
+  box-shadow:0 0 7px var(--violet-bright)}
+.hero h1{font-size:clamp(32px,8vw,44px);font-weight:800;line-height:1.02;letter-spacing:-.035em}
+.hero h1 .v{color:var(--violet-bright);display:block;
+  background:linear-gradient(90deg,var(--violet-bright),var(--violet));
+  -webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+.hero p{margin:16px 0 22px;font-size:14px;color:var(--muted);line-height:1.6}
+.hero p strong{color:var(--text);font-weight:600}
+
+.btn-primary{display:flex;align-items:center;justify-content:center;gap:9px;
+  width:100%;padding:15px;border-radius:16px;border:none;
+  background:linear-gradient(135deg,var(--violet),var(--violet2));
+  color:#fff;font-size:14.5px;font-weight:700;cursor:pointer;transition:all .18s;
+  box-shadow:0 6px 30px rgba(168,85,247,.42)}
+.btn-primary:hover{transform:translateY(-1px);box-shadow:0 10px 40px rgba(168,85,247,.6)}
+.btn-primary svg{width:16px;height:16px}
+.btn-ghost{width:100%;padding:13px;border-radius:14px;border:1px solid var(--line);
+  background:transparent;color:var(--muted);font-size:13px;cursor:pointer;font-family:var(--sans)}
+.btn-ghost:hover{border-color:var(--line2);color:var(--text)}
+
+/* OSINT SEARCH + PROFILE CARD */
+.osint-box{display:flex;gap:8px;margin:18px 0 10px}
+.osint-input{flex:1;padding:14px 16px;border-radius:14px;background:rgba(0,0,0,.35);
+  border:1px solid var(--line2);color:var(--text);font-family:var(--mono);
+  font-size:13px;outline:none}
+.osint-input:focus{border-color:var(--violet);box-shadow:0 0 0 3px rgba(168,85,247,.15)}
+.osint-btn{padding:0 20px;border-radius:14px;border:none;
+  background:linear-gradient(135deg,var(--violet-bright),var(--violet));
+  color:#fff;font-weight:700;font-size:13px;cursor:pointer;white-space:nowrap}
+
+.profile-card{display:none;margin:16px 0;padding:18px;border-radius:18px;
+  background:linear-gradient(180deg,var(--panel2),var(--panel));
+  border:1px solid var(--line2);box-shadow:0 8px 32px rgba(168,85,247,.15)}
+.profile-card.show{display:block}
+.profile-head{display:flex;align-items:center;gap:14px;margin-bottom:14px}
+.profile-avatar{width:72px;height:72px;border-radius:50%;object-fit:cover;
+  border:2px solid var(--violet-bright);background:rgba(0,0,0,.4);
+  box-shadow:0 0 20px rgba(168,85,247,.35)}
+.profile-name{font-size:18px;font-weight:800;letter-spacing:-.01em}
+.profile-handle{font-family:var(--mono);font-size:11.5px;color:var(--violet-bright)}
+.profile-meta{font-size:11.5px;color:var(--muted);margin-top:3px}
+.profile-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:12px}
+.pbadge{display:flex;align-items:center;gap:8px;padding:9px 11px;border-radius:11px;
+  background:rgba(0,0,0,.28);border:1px solid var(--line);font-size:11.5px;color:var(--text)}
+.pbadge.found{border-color:rgba(34,197,94,.45);background:rgba(34,197,94,.08)}
+.pbadge.miss{opacity:.45}
+.pbadge .dotp{width:7px;height:7px;border-radius:50%;background:var(--dim);flex-shrink:0}
+.pbadge.found .dotp{background:var(--green);box-shadow:0 0 8px var(--green)}
+
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:11px;margin:22px 0}
+.stat{padding:16px;border-radius:15px;
+  background:linear-gradient(180deg,var(--panel2),var(--panel));
+  border:1px solid var(--line);position:relative;overflow:hidden}
+.stat::before{content:'';position:absolute;left:0;top:0;bottom:0;width:3px;
+  background:linear-gradient(180deg,var(--violet-bright),var(--violet2))}
+.stat-label{font-family:var(--mono);font-size:9px;letter-spacing:.16em;
+  text-transform:uppercase;color:var(--dim);margin-bottom:8px}
+.stat-value{font-size:24px;font-weight:800;font-family:var(--mono);
+  color:var(--violet-bright);letter-spacing:-.02em;line-height:1}
+.stat-sub{font-family:var(--mono);font-size:9px;letter-spacing:.12em;
+  text-transform:uppercase;color:var(--dim);margin-top:7px}
+
+.term{margin:20px 0;border-radius:15px;overflow:hidden;
+  background:linear-gradient(180deg,var(--panel2),var(--panel));
+  border:1px solid var(--line);box-shadow:0 8px 40px rgba(0,0,0,.5)}
+.term-head{display:flex;align-items:center;gap:9px;padding:12px 15px;
+  background:rgba(0,0,0,.25);border-bottom:1px solid var(--line)}
+.term-head .d{width:9px;height:9px;border-radius:50%}
+.term-head .d.r{background:#ff5f57}
+.term-head .d.y{background:#febc2e}
+.term-head .d.g{background:#28c840}
+.term-title{margin-left:6px;font-family:var(--mono);font-size:9.5px;
+  letter-spacing:.15em;text-transform:uppercase;color:var(--muted)}
+.term-body{padding:14px;font-family:var(--mono);font-size:11.5px;line-height:1.7;
+  min-height:110px;max-height:260px;overflow-y:auto;color:#c9bfe0;
+  white-space:pre-wrap;word-break:break-word}
+.term-body .cmd{color:var(--violet-bright)}
+.term-body .dim{color:var(--dim)}
+.term-body .ok{color:var(--green)}
+.term-body .val{color:var(--violet-bright)}
+.term-body .warn{color:var(--amber)}
+
+.section-hdr{margin:34px 0 14px}
+.section-hdr .lbl{font-family:var(--mono);font-size:10px;letter-spacing:.2em;
+  text-transform:uppercase;color:var(--dim);margin-bottom:8px}
+.section-hdr .title{font-size:24px;font-weight:700;letter-spacing:-.02em;margin-bottom:4px}
+.section-hdr .sub{font-family:var(--mono);font-size:11.5px;color:var(--dim)}
+
+.modules{display:flex;flex-direction:column;gap:14px}
+.module{padding:22px;border-radius:18px;
+  background:linear-gradient(180deg,var(--panel2),var(--panel));
+  border:1px solid var(--line);cursor:pointer;transition:all .2s;
+  position:relative;overflow:hidden}
+.module:hover{border-color:var(--line2);transform:translateY(-2px);
+  box-shadow:0 8px 30px rgba(168,85,247,.16)}
+.module-head{display:flex;align-items:flex-start;justify-content:space-between;margin-bottom:16px}
+.module-icon{width:44px;height:44px;border-radius:12px;
+  background:rgba(168,85,247,.13);border:1px solid var(--line2);
+  display:grid;place-items:center;color:var(--violet-bright)}
+.module-icon svg{width:20px;height:20px}
+.module-code{font-family:var(--mono);font-size:10px;letter-spacing:.14em;color:var(--dim)}
+.module-badges{display:flex;flex-direction:column;align-items:flex-end;gap:6px}
+.module-badge{display:inline-block;padding:3px 9px;border-radius:100px;
+  font-family:var(--mono);font-size:8.5px;letter-spacing:.12em;text-transform:uppercase}
+.badge-pro{background:rgba(168,85,247,.18);border:1px solid var(--line2);color:var(--violet-bright)}
+.module-title{font-size:18px;font-weight:700;margin-bottom:10px;letter-spacing:-.01em}
+.module-desc{font-size:13.5px;color:var(--muted);line-height:1.55}
+
+.module-body{display:none;margin-top:16px;padding-top:16px;border-top:1px solid var(--line)}
+.module.open .module-body{display:block}
+.module.open{border-color:var(--line2)}
+.sub-grid{display:flex;flex-direction:column;gap:8px}
+.sub-btn{display:flex;align-items:center;gap:11px;padding:11px 13px;border-radius:11px;
+  background:rgba(0,0,0,.28);border:1px solid var(--line);cursor:pointer;
+  transition:all .15s;color:var(--text);width:100%;text-align:left}
+.sub-btn:hover{border-color:var(--violet);background:rgba(168,85,247,.08)}
+.sub-btn .e{width:20px;display:grid;place-items:center;color:var(--violet-bright);flex-shrink:0}
+.sub-btn .n{font-family:var(--mono);font-size:12.5px;font-weight:600;
+  color:var(--violet-bright);margin-bottom:1px}
+.sub-btn .d{font-size:11px;color:var(--muted)}
+.sub-btn .go{margin-left:auto;font-family:var(--mono);font-size:9.5px;
+  padding:5px 9px;border-radius:7px;background:rgba(168,85,247,.12);
+  border:1px solid var(--line2);color:var(--muted);flex-shrink:0}
+.sub-btn:hover .go{background:var(--violet);color:#fff;border-color:var(--violet)}
+
+/* ================= PREMIUM — VIOLET UNIFIÉ ================= */
+.pricing-shell{position:relative;margin:0 -18px;padding:0 18px 60px;min-height:100vh;
+  background:
+    radial-gradient(900px 500px at 50% -10%,rgba(168,85,247,.18),transparent 60%),
+    radial-gradient(700px 400px at 90% 40%,rgba(139,92,246,.12),transparent 65%),
+    linear-gradient(180deg,#07040d 0%,#0a0512 45%,#07040d 100%);
+  overflow:hidden}
+.pricing-shell::before{content:'';position:absolute;inset:0;pointer-events:none;
+  background-image:
+    linear-gradient(rgba(168,85,247,.05) 1px,transparent 1px),
+    linear-gradient(90deg,rgba(168,85,247,.05) 1px,transparent 1px);
+  background-size:44px 44px;
+  mask-image:radial-gradient(ellipse 90% 70% at 50% 30%,#000 40%,transparent 100%);
+  -webkit-mask-image:radial-gradient(ellipse 90% 70% at 50% 30%,#000 40%,transparent 100%)}
+
+.pricing-top{position:relative;z-index:2;display:flex;justify-content:space-between;
+  align-items:center;padding:18px 0 0;gap:10px}
+.pricing-top .brand-mini{font-family:var(--mono);font-size:9px;
+  letter-spacing:.28em;text-transform:uppercase;color:var(--dim)}
+.pricing-top .actions{display:flex;gap:8px}
+.pbtn{font-family:var(--mono);font-size:10px;letter-spacing:.16em;text-transform:uppercase;
+  padding:9px 14px;border-radius:8px;border:1px solid var(--line2);
+  background:rgba(20,12,36,.75);color:var(--violet-bright);cursor:pointer;
+  backdrop-filter:blur(6px);transition:all .15s}
+.pbtn:hover{background:var(--violet);color:#fff;border-color:var(--violet)}
+
+.pricing-hero{position:relative;z-index:2;text-align:center;padding:42px 0 28px}
+.pricing-crest{width:54px;height:54px;margin:0 auto 22px;border-radius:50%;
+  border:1px solid var(--line2);
+  background:radial-gradient(circle at 30% 25%,rgba(192,132,252,.30),rgba(17,10,32,.9) 70%);
+  display:grid;place-items:center;position:relative;
+  box-shadow:0 0 40px rgba(168,85,247,.25),inset 0 0 16px rgba(168,85,247,.12)}
+.pricing-crest::before{content:'';position:absolute;inset:-8px;border-radius:50%;
+  border:1px solid rgba(168,85,247,.16)}
+.pricing-crest svg{width:22px;height:22px;color:var(--violet-bright)}
+.pricing-title{font-family:var(--serif);font-size:clamp(42px,11vw,60px);font-weight:600;
+  color:var(--violet-bright);text-align:center;letter-spacing:.14em;line-height:1;
+  background:linear-gradient(180deg,#e9d5ff 0%,#c084fc 55%,#8b5cf6 100%);
+  -webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;
+  text-shadow:0 4px 30px rgba(168,85,247,.25)}
+.pricing-sub{font-family:var(--mono);font-size:9.5px;letter-spacing:.42em;text-transform:uppercase;
+  color:var(--muted);text-align:center;margin:18px 0 0;
+  display:flex;align-items:center;justify-content:center;gap:14px}
+.pricing-sub::before,.pricing-sub::after{content:'';width:36px;height:1px;
+  background:linear-gradient(90deg,transparent,rgba(168,85,247,.5),transparent)}
+
+.pricing-body{position:relative;z-index:2;margin-top:38px}
+
+.pgroup{display:flex;align-items:center;gap:14px;margin:28px 0 16px;padding:0 2px}
+.pgroup-line{flex:1;height:1px;
+  background:linear-gradient(90deg,transparent,rgba(168,85,247,.28),transparent)}
+.pgroup-label{font-family:var(--mono);font-size:9.5px;letter-spacing:.24em;
+  text-transform:uppercase;color:var(--violet-bright);white-space:nowrap;
+  padding:7px 16px;border-radius:100px;border:1px solid var(--line2);
+  background:rgba(17,10,32,.75)}
+
+.ptier-list{display:flex;flex-direction:column;gap:12px}
+.ptier{position:relative;border-radius:16px;
+  border:1px solid var(--line);
+  background:linear-gradient(180deg,var(--panel2),var(--panel));
+  overflow:hidden;transition:all .22s;
+  box-shadow:0 12px 34px rgba(0,0,0,.45)}
+.ptier::before{content:'';position:absolute;left:0;top:0;bottom:0;width:2px;
+  background:linear-gradient(180deg,var(--violet-bright),var(--violet2));
+  opacity:.4;transition:opacity .22s}
+.ptier:hover{border-color:var(--line2);
+  box-shadow:0 14px 40px rgba(0,0,0,.55),0 0 40px rgba(168,85,247,.12)}
+.ptier:hover::before{opacity:1}
+.ptier.featured{border-color:var(--line2);
+  background:linear-gradient(180deg,rgba(28,17,48,.98),rgba(14,8,24,.98))}
+.ptier.featured::before{opacity:1}
+.ptier.featured::after{content:'★ BEST';position:absolute;top:12px;right:14px;
+  font-family:var(--mono);font-size:8px;letter-spacing:.2em;
+  color:#fff;background:linear-gradient(135deg,var(--violet-bright),var(--violet2));
+  padding:3px 8px;border-radius:4px;font-weight:700;z-index:3}
+
+.ptier-head{display:flex;align-items:center;justify-content:space-between;
+  padding:22px 20px;gap:14px;cursor:pointer}
+.ptier.featured .ptier-head{padding-top:34px}
+.ptier-namewrap{flex:1;min-width:0}
+.ptier-kicker{font-family:var(--mono);font-size:8.5px;letter-spacing:.22em;
+  text-transform:uppercase;color:var(--dim);margin-bottom:6px}
+.ptier-name{font-family:var(--serif);font-size:26px;font-weight:500;color:var(--text);
+  line-height:1.05;letter-spacing:.01em}
+.ptier-price{text-align:right;white-space:nowrap;flex-shrink:0}
+.ptier-price .num{display:block;font-family:var(--sans);font-size:21px;
+  font-weight:700;color:var(--violet-bright);line-height:1;letter-spacing:-.01em}
+.ptier-price .per{font-family:var(--mono);font-size:9px;letter-spacing:.14em;
+  text-transform:uppercase;color:var(--dim);margin-top:4px}
+
+.ptier-chev{padding:0 0 14px;display:flex;justify-content:center;
+  color:var(--violet);font-size:13px;cursor:pointer;transition:transform .25s;
+  position:relative;z-index:1}
+.ptier.open .ptier-chev{transform:rotate(180deg);color:var(--violet-bright)}
+
+.ptier-body{display:none;padding:0 20px 20px;
+  border-top:1px solid var(--line);position:relative;z-index:1}
+.ptier.open .ptier-body{display:block}
+.ptier-body ul{list-style:none;font-size:12.5px;color:#cfc3e6;
+  line-height:1.9;margin-top:14px}
+.ptier-body ul li{display:flex;align-items:flex-start;gap:10px}
+.ptier-body ul li::before{content:'—';color:var(--violet);flex-shrink:0;margin-top:1px}
+.ptier-cta{width:100%;margin-top:16px;padding:14px;border-radius:11px;border:none;
+  background:linear-gradient(135deg,var(--violet-bright),var(--violet));
+  color:#fff;font-weight:700;font-size:12.5px;letter-spacing:.08em;
+  text-transform:uppercase;cursor:pointer;transition:all .18s;
+  box-shadow:0 4px 22px rgba(168,85,247,.32)}
+.ptier-cta:hover{background:linear-gradient(135deg,#d8b4fe,var(--violet-bright));
+  box-shadow:0 6px 32px rgba(192,132,252,.5);transform:translateY(-1px)}
+
+.pricing-foot{margin-top:30px;text-align:center;font-family:var(--mono);
+  font-size:10px;color:var(--dim);line-height:1.9;letter-spacing:.04em;
+  padding:22px 12px 0;border-top:1px solid var(--line);position:relative;z-index:2}
+.pricing-foot strong{color:var(--violet-bright);font-weight:600}
+
+/* MODAL */
+.modal-overlay{position:fixed;inset:0;background:rgba(4,2,8,.85);
+  backdrop-filter:blur(8px);display:none;align-items:center;justify-content:center;
+  z-index:100;padding:20px}
+.modal-overlay.open{display:flex}
+.modal{width:100%;max-width:440px;border-radius:18px;
+  background:linear-gradient(180deg,var(--panel2),var(--panel));
+  border:1px solid var(--line2);padding:20px;
+  box-shadow:0 20px 60px rgba(0,0,0,.7);max-height:88vh;overflow-y:auto}
+.modal-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
+.modal-title{font-size:15px;font-weight:700;display:flex;align-items:center;gap:8px}
+.modal-cmd{font-family:var(--mono);font-size:11px;color:var(--violet-bright);
+  margin-bottom:10px;padding:5px 10px;border-radius:8px;
+  background:rgba(168,85,247,.10);border:1px solid var(--line2);display:inline-block}
+.modal-desc{font-size:12px;color:var(--muted);line-height:1.5;margin-bottom:12px}
+.modal-close{width:28px;height:28px;border-radius:8px;border:1px solid var(--line);
+  background:transparent;color:var(--muted);cursor:pointer;font-size:15px}
+.field{margin-bottom:10px}
+.field-label{display:block;font-family:var(--mono);font-size:9.5px;
+  letter-spacing:.13em;text-transform:uppercase;color:var(--dim);margin-bottom:5px}
+.field-input{width:100%;padding:11px 12px;border-radius:10px;
+  background:rgba(0,0,0,.35);border:1px solid var(--line);color:var(--text);
+  font-family:var(--mono);font-size:12.5px;outline:none}
+.field-input:focus{border-color:var(--violet)}
+
+.divider{display:flex;align-items:center;gap:10px;margin:14px 0;
+  color:var(--dim);font-family:var(--mono);font-size:10px;letter-spacing:.14em}
+.divider::before,.divider::after{content:'';flex:1;height:1px;background:var(--line)}
+.btn-discord{display:flex;align-items:center;justify-content:center;gap:9px;
+  width:100%;padding:14px;border-radius:14px;border:1px solid #5865F2;
+  background:rgba(88,101,242,.15);color:#c7d2fe;font-weight:700;font-size:13px;
+  cursor:pointer;font-family:var(--sans)}
+.btn-discord:hover{background:#5865F2;color:#fff}
+
+/* TICKET MODAL */
+.ticket-modal{width:100%;max-width:400px;border-radius:22px;
+  background:linear-gradient(180deg,var(--panel2),var(--panel));
+  border:1px solid var(--line2);padding:30px 24px;text-align:center;
+  position:relative;box-shadow:0 30px 80px rgba(0,0,0,.8),inset 0 0 60px rgba(168,85,247,.05)}
+.ticket-close{position:absolute;top:16px;right:18px;background:none;border:none;
+  color:var(--dim);font-size:18px;cursor:pointer}
+.ticket-eyebrow{font-size:9.5px;letter-spacing:.22em;text-transform:uppercase;
+  color:var(--violet-bright);margin-bottom:16px}
+.ticket-title{font-family:var(--serif);font-size:27px;color:var(--text);line-height:1.25;
+  margin-bottom:18px;font-weight:500}
+.ticket-text{font-size:13px;color:var(--muted);line-height:1.7;margin-bottom:22px}
+.ticket-btn{display:inline-flex;align-items:center;gap:10px;padding:15px 26px;
+  border-radius:12px;border:none;cursor:pointer;
+  background:linear-gradient(135deg,var(--violet-bright),var(--violet));color:#fff;
+  font-weight:700;font-size:12.5px;letter-spacing:.10em;text-transform:uppercase;
+  box-shadow:0 0 30px rgba(168,85,247,.35)}
+.ticket-btn:hover{background:linear-gradient(135deg,#d8b4fe,var(--violet-bright))}
+.ticket-note{margin-top:18px;font-size:11px;color:var(--dim);line-height:1.6}
+
+.footer{margin-top:40px;padding-top:20px;border-top:1px solid var(--line);
+  font-family:var(--mono);font-size:10px;color:var(--dim);line-height:1.9}
+.hidden{display:none !important}
+</style>
+</head>
+<body>
+
+<div class="wrap">
+  <div class="topbar">
+    <div class="status"><span class="dot"></span>System online</div>
+    <div class="utc" id="utc">UTC --:--:--</div>
+    <div class="right">
+      <span class="home">Home</span>
+      <button class="auth-btn" id="openAuth">Connexion</button>
+    </div>
+  </div>
+
+  <div class="brand">
+    <div class="brand-logo"><svg viewBox="0 0 24 24" width="20" height="20"><circle cx="11" cy="11" r="7" fill="none" stroke="white" stroke-width="2"/><path d="M21 21l-4.3-4.3" fill="none" stroke="white" stroke-width="2" stroke-linecap="round"/></svg></div>
+    <div class="brand-name">Search<span>Tag</span></div>
+  </div>
+
+  <div class="nav">
+    <div class="nav-pill active" data-tab="home">Accueil</div>
+    <div class="nav-pill" data-tab="pricing">Premium</div>
+  </div>
+
+  <section id="home" class="tab-panel">
+    <div class="pill-tag"><span class="tdot"></span>OSINT Username · temps réel</div>
+    <div class="hero">
+      <h1>One search,<span class="v">Everything.</span></h1>
+      <p>Entre un username. SearchTag interroge toutes ses sources en parallèle et sort le <strong>profil exact : photo de profil, comptes trouvés, bio, identité croisée, analyse IA.</strong></p>
+    </div>
+
+    <!-- OSINT USERNAME SEARCH -->
+    <div class="osint-box">
+      <input class="osint-input" id="osintInput" placeholder="username à traquer..." autocomplete="off">
+      <button class="osint-btn" id="osintBtn">Traquer</button>
+    </div>
+    <div class="profile-card" id="profileCard">
+      <div class="profile-head">
+        <img class="profile-avatar" id="pAvatar" alt="avatar" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='72' height='72'%3E%3Crect width='72' height='72' fill='%23160d28'/%3E%3Ccircle cx='36' cy='28' r='14' fill='%235a4f75'/%3E%3Cpath d='M10 72c4-16 16-22 26-22s22 6 26 22' fill='%235a4f75'/%3E%3C/svg%3E">
+        <div>
+          <div class="profile-name" id="pName">—</div>
+          <div class="profile-handle" id="pHandle">@—</div>
+          <div class="profile-meta" id="pMeta">—</div>
+        </div>
+      </div>
+      <div class="profile-grid" id="pGrid"></div>
+    </div>
+
+    <div class="stats">
+      <div class="stat"><div class="stat-label">Dictionnaire</div><div class="stat-value" id="sDict">537 000</div><div class="stat-sub">mots</div></div>
+      <div class="stat"><div class="stat-label">Scans / jour</div><div class="stat-value" id="sScans">2 415</div><div class="stat-sub">queries</div></div>
+      <div class="stat"><div class="stat-label">Latence</div><div class="stat-value" id="sLat">388</div><div class="stat-sub">ms</div></div>
+      <div class="stat"><div class="stat-label">Plan</div><div class="stat-value" id="sPlan" style="font-size:18px">Free</div><div class="stat-sub">compte</div></div>
+    </div>
+
+    <button class="btn-primary" id="btnScan">Scan multi-sources</button>
+    <button class="btn-ghost" id="btnGoPremium" style="margin-top:10px">Passer Premium</button>
+
+    <div class="term">
+      <div class="term-head">
+        <span class="d r"></span><span class="d y"></span><span class="d g"></span>
+        <span class="term-title">SearchTag // live scan</span>
+      </div>
+      <div class="term-body" id="termBody"><span class="dim">$ ></span> <span class="cmd">en attente de cible...</span></div>
+    </div>
+
+    <div class="section-hdr" id="modules">
+      <div class="lbl">[ Modules ]</div>
+      <div class="title">Choisis ton outil</div>
+      <div class="sub">clique pour ouvrir →</div>
+    </div>
+
+    <div class="modules">
+
+      <!-- OSINT PROFILE — M-01 -->
+      <div class="module" data-mod="osintprofile">
+        <div class="module-head">
+          <div class="module-icon"><svg viewBox="0 0 24 24" width="20" height="20"><path d="M12 2l2.5 6.5L21 11l-6.5 2.5L12 20l-2.5-6.5L3 11l6.5-2.5L12 2Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></div>
+          <div class="module-badges"><span class="module-code">M-01</span></div>
+        </div>
+        <div class="module-title">OSINT PROFILE <span style="font-family:var(--mono);font-size:10px;color:var(--dim);font-weight:400">· username → profil</span></div>
+        <div class="module-desc">Recherche de profil via username. 18 sources en parallèle : photo, bio, comptes trouvés, Gravatar, Reddit, GitHub. Analyse IA en arrière-plan.</div>
+        <div class="module-body">
+          <div class="osint-box" style="margin:0">
+            <input class="osint-input" id="modOsintInput" placeholder="username à traquer..." autocomplete="off">
+            <button class="osint-btn" id="modOsintBtn">Traquer</button>
+          </div>
+          <div style="margin-top:10px;font-family:var(--mono);font-size:10px;color:var(--dim);letter-spacing:.08em">
+            ENTRE UN USERNAME → SCAN 18 SOURCES → PROFIL COMPLET
+          </div>
+        </div>
+      </div>
+
+      <!-- USERNAME -->
+      <div class="module" data-mod="username">
+        <div class="module-head">
+          <div class="module-icon"><svg viewBox="0 0 24 24" width="20" height="20"><circle cx="12" cy="8" r="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg></div>
+          <div class="module-badges"><span class="module-code">M-02</span></div>
+        </div>
+        <div class="module-title">USERNAME <span style="font-family:var(--mono);font-size:10px;color:var(--dim);font-weight:400">· 44 cmd</span></div>
+        <div class="module-desc">Dictionnaires — français, anglais, mix, langues du monde, thèmes, pays & villes. Le dictionnaire de mots réel du bot.</div>
+        <div class="module-body">
+          <div class="sub-grid">
+            <button class="sub-btn" data-cat="username" data-cmd="meaningfr"><div class="e">◈</div><div><div class="n">+meaningfr</div><div class="d">Dictionnaire FR complet</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="username" data-cmd="meaningfr2"><div class="e">◈</div><div><div class="n">+meaningfr2</div><div class="d">FR² — 500 mots échantillonnés</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="username" data-cmd="meaningen"><div class="e">◈</div><div><div class="n">+meaningen</div><div class="d">Dictionnaire EN complet</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="username" data-cmd="meaningen2"><div class="e">◈</div><div><div class="n">+meaningen2</div><div class="d">EN² — 500 mots échantillonnés</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="username" data-cmd="meaningmix"><div class="e">◈</div><div><div class="n">+meaningmix</div><div class="d">Mix FR + EN</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="username" data-cmd="meaningde"><div class="e">◈</div><div><div class="n">+meaningde</div><div class="d">🇩🇪 Allemand — DE</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="username" data-cmd="meaninges"><div class="e">◈</div><div><div class="n">+meaninges</div><div class="d">🇪🇸 Espagnol — ES</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="username" data-cmd="meaningit"><div class="e">◈</div><div><div class="n">+meaningit</div><div class="d">🇮🇹 Italien — IT</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="username" data-cmd="meaningpt"><div class="e">◈</div><div><div class="n">+meaningpt</div><div class="d">🇵🇹 Portugais — PT</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="username" data-cmd="meaningnl"><div class="e">◈</div><div><div class="n">+meaningnl</div><div class="d">🇳🇱 Néerlandais — NL</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="username" data-cmd="meaningpl"><div class="e">◈</div><div><div class="n">+meaningpl</div><div class="d">🇵🇱 Polonais — PL</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="username" data-cmd="meaningsv"><div class="e">◈</div><div><div class="n">+meaningsv</div><div class="d">🇸🇪 Suédois — SV</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="username" data-cmd="meaningno"><div class="e">◈</div><div><div class="n">+meaningno</div><div class="d">🇳🇴 Norvégien — NO</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="username" data-cmd="meaningjp"><div class="e">◈</div><div><div class="n">+meaningjp</div><div class="d">🇯🇵 Japonais romanisé — JP</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="username" data-cmd="meaningko"><div class="e">◈</div><div><div class="n">+meaningko</div><div class="d">🇰🇷 Coréen romanisé — KO</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="username" data-cmd="meaningar"><div class="e">◈</div><div><div class="n">+meaningar</div><div class="d">🇸🇦 Arabe romanisé — AR</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="username" data-cmd="meaningru"><div class="e">◈</div><div><div class="n">+meaningru</div><div class="d">🇷🇺 Russe romanisé — RU</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="username" data-cmd="frshort"><div class="e">◈</div><div><div class="n">+frshort</div><div class="d">FR court — 3 à 5 chars</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="username" data-cmd="frlong"><div class="e">◈</div><div><div class="n">+frlong</div><div class="d">FR long — 8 à 16 chars</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="username" data-cmd="fraesthetic"><div class="e">◈</div><div><div class="n">+fraesthetic</div><div class="d">FR aesthetic — l33t partiel</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="username" data-cmd="frleet"><div class="e">◈</div><div><div class="n">+frleet</div><div class="d">FR l33t — aeiost → 431057</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="username" data-cmd="enshort"><div class="e">◈</div><div><div class="n">+enshort</div><div class="d">EN court — 3 à 5 chars</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="username" data-cmd="enlong"><div class="e">◈</div><div><div class="n">+enlong</div><div class="d">EN long — 8 à 16 chars</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="username" data-cmd="enaesthetic"><div class="e">◈</div><div><div class="n">+enaesthetic</div><div class="d">EN aesthetic</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="username" data-cmd="enleet"><div class="e">◈</div><div><div class="n">+enleet</div><div class="d">EN l33t</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="username" data-cmd="short"><div class="e">◈</div><div><div class="n">+short</div><div class="d">Short — 3 à 5 chars</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="username" data-cmd="medium"><div class="e">◈</div><div><div class="n">+medium</div><div class="d">Medium — 5 à 8 chars</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="username" data-cmd="long"><div class="e">◈</div><div><div class="n">+long</div><div class="d">Long — 8 à 16 chars</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="username" data-cmd="og"><div class="e">◈</div><div><div class="n">+og</div><div class="d">OG — 4 à 6 chars</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="username" data-cmd="og3"><div class="e">◈</div><div><div class="n">+og3</div><div class="d">OG3 — 3 chars exactement</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="username" data-cmd="aesthetic"><div class="e">◈</div><div><div class="n">+aesthetic</div><div class="d">Aesthetic — l33t partiel</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="username" data-cmd="leet"><div class="e">◈</div><div><div class="n">+leet</div><div class="d">L33t — aeiost → 431057</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="username" data-cmd="underscore"><div class="e">◈</div><div><div class="n">+underscore</div><div class="d">Underscore — word_word</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="username" data-cmd="hacker"><div class="e">◈</div><div><div class="n">+hacker</div><div class="d">Thème cyber</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="username" data-cmd="developer"><div class="e">◈</div><div><div class="n">+developer</div><div class="d">Thème dev</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="username" data-cmd="designer"><div class="e">◈</div><div><div class="n">+designer</div><div class="d">Thème design</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="username" data-cmd="creator"><div class="e">◈</div><div><div class="n">+creator</div><div class="d">Thème brandable</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="username" data-cmd="streamer"><div class="e">◈</div><div><div class="n">+streamer</div><div class="d">Thème stream</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="username" data-cmd="artist"><div class="e">◈</div><div><div class="n">+artist</div><div class="d">Thème artist</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="username" data-cmd="meaningcountry"><div class="e">◈</div><div><div class="n">+meaningcountry</div><div class="d">🌍 Pays du monde — noms FR + EN</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="username" data-cmd="meaningcountry2"><div class="e">◈</div><div><div class="n">+meaningcountry2</div><div class="d">🌍 Pays² — liste courte, vérif rapide</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="username" data-cmd="meaningcity"><div class="e">◈</div><div><div class="n">+meaningcity</div><div class="d">🏙 Villes du monde — grandes métropoles</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="username" data-cmd="meaningcityfr"><div class="e">◈</div><div><div class="n">+meaningcityfr</div><div class="d">🏙 Villes françaises — liste complète</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="username" data-cmd="meaningcityus"><div class="e">◈</div><div><div class="n">+meaningcityus</div><div class="d">🏙 Villes US — 50 États</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="username" data-cmd="meaningmyth"><div class="e">◈</div><div><div class="n">+meaningmyth</div><div class="d">🏛 Mythes & légendes — panthéons & mythologie</div></div><div class="go">SCAN</div></button>
+          </div>
+        </div>
+      </div>
+
+      <!-- VANITY -->
+      <div class="module" data-mod="vanity">
+        <div class="module-head">
+          <div class="module-icon"><svg viewBox="0 0 24 24" width="20" height="20"><ellipse cx="12" cy="5" rx="8" ry="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6" fill="none" stroke="currentColor" stroke-width="2"/></svg></div>
+          <div class="module-badges"><span class="module-code">M-03</span></div>
+        </div>
+        <div class="module-title">VANITY <span style="font-family:var(--mono);font-size:10px;color:var(--dim);font-weight:400">· 9 cmd</span></div>
+        <div class="module-desc">Vanities pays, villes, mythes — listes réelles du bot, prêtes à scanner.</div>
+        <div class="module-body">
+          <div class="sub-grid">
+            <button class="sub-btn" data-cat="vanity" data-cmd="vanityfr"><div class="e">◈</div><div><div class="n">+vanityfr</div><div class="d">🇫🇷 Vanity FR — mots français</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="vanity" data-cmd="vanityen"><div class="e">◈</div><div><div class="n">+vanityen</div><div class="d">🇬🇧 Vanity EN — mots anglais</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="vanity" data-cmd="vanitycountry"><div class="e">◈</div><div><div class="n">+vanitycountry</div><div class="d">🌍 Vanity pays — liste complète</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="vanity" data-cmd="vanitycity"><div class="e">◈</div><div><div class="n">+vanitycity</div><div class="d">🏙 Vanity villes — toutes les plus connues</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="vanity" data-cmd="vanitycityfr"><div class="e">◈</div><div><div class="n">+vanitycityfr</div><div class="d">🏙 Vanity villes FR — toutes</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="vanity" data-cmd="vanitycityus"><div class="e">◈</div><div><div class="n">+vanitycityus</div><div class="d">🏙 Vanity villes US — grandes métropoles</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="vanity" data-cmd="vanitymyth"><div class="e">◈</div><div><div class="n">+vanitymyth</div><div class="d">🏛 Vanity mythes — dieux, héros, créatures</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="vanity" data-cmd="vanityshort"><div class="e">◈</div><div><div class="n">+vanityshort</div><div class="d">Short vanities — 3 à 5 chars</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="vanity" data-cmd="vanityrare"><div class="e">◈</div><div><div class="n">+vanityrare</div><div class="d">Rare vanities — les plus convoitées</div></div><div class="go">SCAN</div></button>
+          </div>
+        </div>
+      </div>
+
+      <!-- RARE -->
+      <div class="module" data-mod="rare">
+        <div class="module-head">
+          <div class="module-icon"><svg viewBox="0 0 24 24" width="20" height="20"><path d="M6 3h12l3 6-9 12L3 9l3-6Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></div>
+          <div class="module-badges"><span class="module-badge badge-pro">PRO</span><span class="module-code">M-04</span></div>
+        </div>
+        <div class="module-title">RARE <span style="font-family:var(--mono);font-size:10px;color:var(--dim);font-weight:400">· 32 cmd</span></div>
+        <div class="module-desc">Vitesse, volume, sweeps exhaustifs et resets — réservé aux plans Pro.</div>
+        <div class="module-body">
+          <div class="sub-grid">
+            <button class="sub-btn" data-cat="rare" data-cmd="checkrare"><div class="e">◈</div><div><div class="n">+checkrare</div><div class="d">Scan rare — 3 à 5 chars</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="rare" data-cmd="turbo"><div class="e">◈</div><div><div class="n">+turbo</div><div class="d">Turbo — speed 0.1</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="rare" data-cmd="hyper"><div class="e">◈</div><div><div class="n">+hyper</div><div class="d">Hyper — speed 0.15</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="rare" data-cmd="flash"><div class="e">◈</div><div><div class="n">+flash</div><div class="d">Flash — speed 0.2</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="rare" data-cmd="rapid"><div class="e">◈</div><div><div class="n">+rapid</div><div class="d">Rapid — speed 0.25</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="rare" data-cmd="snail"><div class="e">◈</div><div><div class="n">+snail</div><div class="d">Snail — speed 1.0</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="rare" data-cmd="crawl"><div class="e">◈</div><div><div class="n">+crawl</div><div class="d">Crawl — speed 2.0</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="rare" data-cmd="burst"><div class="e">◈</div><div><div class="n">+burst</div><div class="d">Burst — 50 candidats, speed 0.1</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="rare" data-cmd="blitz"><div class="e">◈</div><div><div class="n">+blitz</div><div class="d">Blitz — 100 candidats, speed 0.05</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="rare" data-cmd="deep"><div class="e">◈</div><div><div class="n">+deep</div><div class="d">Deep — 200 candidats</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="rare" data-cmd="mega"><div class="e">◈</div><div><div class="n">+mega</div><div class="d">Mega — 300 candidats</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="rare" data-cmd="ultra"><div class="e">◈</div><div><div class="n">+ultra</div><div class="d">Ultra — 400 candidats</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="rare" data-cmd="4cfull"><div class="e">◈</div><div><div class="n">+4cfull</div><div class="d">4C full — 38⁴ combos</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="rare" data-cmd="5cfull"><div class="e">◈</div><div><div class="n">+5cfull</div><div class="d">5C full — 36⁵ combos</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="rare" data-cmd="6cfull"><div class="e">◈</div><div><div class="n">+6cfull</div><div class="d">6C full — 36⁶ combos</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="rare" data-cmd="4ful"><div class="e">◈</div><div><div class="n">+4ful</div><div class="d">Sweep COMBO4 (alnum)</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="rare" data-cmd="5ful"><div class="e">◈</div><div><div class="n">+5ful</div><div class="d">Sweep COMBO5 (alnum)</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="rare" data-cmd="6ful"><div class="e">◈</div><div><div class="n">+6ful</div><div class="d">Sweep COMBO6 (alnum)</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="rare" data-cmd="7ful"><div class="e">◈</div><div><div class="n">+7ful</div><div class="d">Sweep COMBO7 (alnum)</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="rare" data-cmd="8ful"><div class="e">◈</div><div><div class="n">+8ful</div><div class="d">Sweep COMBO8 (alnum)</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="rare" data-cmd="4lful"><div class="e">◈</div><div><div class="n">+4lful</div><div class="d">Sweep COMBO4L (alpha)</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="rare" data-cmd="4dful"><div class="e">◈</div><div><div class="n">+4dful</div><div class="d">Sweep COMBO4D (digit)</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="rare" data-cmd="4lnful"><div class="e">◈</div><div><div class="n">+4lnful</div><div class="d">Sweep COMBO4LN (L→D)</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="rare" data-cmd="4nlful"><div class="e">◈</div><div><div class="n">+4nlful</div><div class="d">Sweep COMBO4NL (D→L)</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="rare" data-cmd="4creset"><div class="e">◈</div><div><div class="n">+4creset</div><div class="d">Reset sweep 4C</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="rare" data-cmd="5creset"><div class="e">◈</div><div><div class="n">+5creset</div><div class="d">Reset sweep 5C</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="rare" data-cmd="6creset"><div class="e">◈</div><div><div class="n">+6creset</div><div class="d">Reset sweep 6C</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="rare" data-cmd="4reset"><div class="e">◈</div><div><div class="n">+4reset</div><div class="d">Reset sweep COMBO4</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="rare" data-cmd="5reset"><div class="e">◈</div><div><div class="n">+5reset</div><div class="d">Reset sweep COMBO5</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="rare" data-cmd="6reset"><div class="e">◈</div><div><div class="n">+6reset</div><div class="d">Reset sweep COMBO6</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="rare" data-cmd="7reset"><div class="e">◈</div><div><div class="n">+7reset</div><div class="d">Reset sweep COMBO7</div></div><div class="go">SCAN</div></button>
+            <button class="sub-btn" data-cat="rare" data-cmd="8reset"><div class="e">◈</div><div><div class="n">+8reset</div><div class="d">Reset sweep COMBO8</div></div><div class="go">SCAN</div></button>
+          </div>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- DEEPSEEK — hidden visually, code intact. Remove style="display:none" to restore. -->
+    <div style="display:none" id="deepseekWrapper">
+      <div class="section-hdr">
+        <div class="lbl">[ IA ]</div>
+        <div class="title">Analyse DeepSeek</div>
+        <div class="sub">recoupe les résultats et génère un profil probable</div>
+      </div>
+      <button class="btn-ghost" id="btnDsKey" style="margin-bottom:10px">🔑 saisir ma clé DeepSeek</button>
+      <div class="term">
+        <div class="term-head">
+          <span class="d r"></span><span class="d y"></span><span class="d g"></span>
+          <span class="term-title">DeepSeek // analyse</span>
+        </div>
+        <div class="term-body" id="dsBody" style="min-height:120px"><span class="dim">$ ></span> <span class="cmd">prêt à analyser un profil...</span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- PRICING — VIOLET + BRANDING SEARCHTAG -->
+  <section id="pricing" class="tab-panel hidden">
+    <div class="pricing-shell">
+      <div class="pricing-top">
+        <span class="brand-mini">SEARCHTAG // ACCÈS</span>
+        <div class="actions">
+          <button class="pbtn" id="pRecherche">← Retour</button>
+          <button class="pbtn" id="pDeco">Déconnexion</button>
+        </div>
+      </div>
+
+      <div class="pricing-hero">
+        <div class="pricing-crest">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round">
+            <path d="M12 2l2.5 6.5L21 11l-6.5 2.5L12 20l-2.5-6.5L3 11l6.5-2.5L12 2Z"/>
+          </svg>
+        </div>
+        <div class="pricing-title">SEARCHTAG</div>
+        <div class="pricing-sub">Choisissez votre accès</div>
+      </div>
+
+      <div style="max-width:420px;margin:0 auto 28px;position:relative;z-index:2">
+        <div style="font-family:var(--mono);font-size:9.5px;letter-spacing:.18em;text-transform:uppercase;color:var(--dim);margin-bottom:8px;text-align:center">
+          Déjà payé ? Active ta clé
+        </div>
+        <div style="display:flex;gap:8px">
+          <input class="field-input" id="redeemKeyInput" placeholder="ST-MONTH-XXXX-XXXX-XXXX" autocomplete="off" style="text-transform:uppercase">
+          <button class="pbtn" id="redeemKeyBtn" style="white-space:nowrap">Activer</button>
+        </div>
+        <div id="redeemKeyMsg" style="margin-top:10px;font-family:var(--mono);font-size:11.5px;text-align:center;min-height:16px"></div>
+      </div>
+
+      <div class="pricing-body">
+        <div class="pgroup">
+          <div class="pgroup-line"></div>
+          <div class="pgroup-label">7 jours & 1 mois</div>
+          <div class="pgroup-line"></div>
+        </div>
+        <div class="ptier-list" id="tiersAbos"></div>
+
+        <div class="pgroup">
+          <div class="pgroup-line"></div>
+          <div class="pgroup-label">Accès à vie</div>
+          <div class="pgroup-line"></div>
+        </div>
+        <div class="ptier-list" id="tiersLife"></div>
+      </div>
+
+      <div class="pricing-foot">
+        Sans abonnement : <strong>50 crédits de recherche par jour</strong>.<br>
+        Tous les abonnements débloquent le <strong>full accès illimité</strong>.
+      </div>
+    </div>
+  </section>
+
+  <div class="footer">© 2026 SearchTag · développé par nameless</div>
+</div>
+
+<!-- MODAL SCAN -->
+<div class="modal-overlay" id="modal">
+  <div class="modal">
+    <div class="modal-head">
+      <div class="modal-title" id="modalTitle">Commande</div>
+      <button class="modal-close" id="modalClose">✕</button>
+    </div>
+    <div class="modal-cmd" id="modalCmd">+cmd</div>
+    <div class="modal-desc" id="modalDesc"></div>
+    <div class="field">
+      <label class="field-label">Paramètre (optionnel)</label>
+      <input class="field-input" id="modalInput" placeholder="ex: 15 — nombre de résultats (optionnel)">
+    </div>
+    <button class="btn-primary" id="modalRun">⚡ Scanner</button>
+    <div class="term" style="margin-top:12px;margin-bottom:0">
+      <div class="term-body" id="modalLog" style="min-height:100px"><span class="dim">$ ></span> <span class="cmd">prêt.</span></div>
+    </div>
+  </div>
+</div>
+
+<!-- MODAL AUTH -->
+<div class="modal-overlay" id="authModal">
+  <div class="modal">
+    <div class="modal-head">
+      <div class="modal-title" id="authTitle">Connexion</div>
+      <button class="modal-close" id="authClose">✕</button>
+    </div>
+    <div id="authLogin">
+      <div class="field"><label class="field-label">Pseudonyme</label><input class="field-input" id="authEmail" type="text" placeholder="ton pseudo"></div>
+      <div class="field"><label class="field-label">Mot de passe</label><input class="field-input" id="authPass" type="password" placeholder="••••••••"></div>
+      <button class="btn-primary" id="btnLogin">Se connecter</button>
+      <div class="divider">OU</div>
+      <button class="btn-discord" id="btnDiscord">Continuer avec Discord</button>
+      <div style="margin-top:14px;text-align:center;font-size:12px;color:var(--muted)">
+        Pas de compte ? <a href="#" id="toRegister" style="color:var(--violet-bright)">S'inscrire</a>
+      </div>
+    </div>
+    <div id="authRegister" class="hidden">
+      <div class="field"><label class="field-label">Pseudonyme</label><input class="field-input" id="regEmail" type="text" placeholder="ton pseudo"></div>
+      <div class="field"><label class="field-label">Mot de passe</label><input class="field-input" id="regPass" type="password" placeholder="8+ caractères"></div>
+      <button class="btn-primary" id="btnRegister">Créer mon compte</button>
+      <div class="divider">OU</div>
+      <button class="btn-discord" id="btnDiscord2">Continuer avec Discord</button>
+      <div style="margin-top:14px;text-align:center;font-size:12px;color:var(--muted)">
+        Déjà inscrit ? <a href="#" id="toLogin" style="color:var(--violet-bright)">Se connecter</a>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- MODAL TICKET -->
+<div class="modal-overlay" id="ticketModal">
+  <div class="ticket-modal">
+    <button class="ticket-close" id="ticketClose">✕</button>
+    <div class="ticket-eyebrow">Demande enregistrée</div>
+    <div class="ticket-title" id="ticketTitle">Vous avez choisi : <br>Lifetime Pro</div>
+    <div class="ticket-text">
+      Pour finaliser votre accès, rejoignez le serveur Discord et ouvrez un ticket dans le salon <strong>#ticket</strong>.
+    </div>
+    <button class="ticket-btn" id="ticketBtn">Ouvrir le Discord →</button>
+    <div class="ticket-note">
+      Merci d’indiquer votre pseudo ainsi que le tarif choisi dans le ticket.
+    </div>
+  </div>
+</div>
+
+<script>
+/* ============================================================
+   SEARCHTAG v16 — OSINT username + photo + IA DeepSeek
+   ============================================================ */
+
+const DISCORD_INVITE = 'https://discord.gg/searchtag';
+
+let state = { user:null, plan:'free', dsKey:'' };
+try {
+  state.user = JSON.parse(localStorage.getItem('st_user') || 'null');
+  state.plan = localStorage.getItem('st_plan') || 'free';
+  state.dsKey = localStorage.getItem('st_ds_key') || '';
+} catch(e) { console.warn('localStorage init', e); }
+
+/* ---------- TIERS ---------- */
+const TIERS_ABO = [
+  { id:'week', name:'1 semaine', kicker:'Découverte', price:'0,99', per:'/ 7 jours',
+    feats:['Full accès illimité pendant 7 jours','Tous les modules USERNAME / VANITY / RARE','Dictionnaire complet pays & villes','Support Discord prioritaire'] },
+  { id:'month', name:'1 mois', kicker:'Standard', price:'4,99', per:'/ 30 jours',
+    feats:['Full accès illimité pendant 30 jours','Tous les modules USERNAME / VANITY / RARE','Dictionnaire complet pays & villes','Support Discord prioritaire'] },
+  { id:'monthpro', name:'1 mois ultra', kicker:'Pro', price:'7,99', per:'/ 30 jours', featured:true,
+    feats:['Full accès illimité pendant 30 jours','Module RARE + sweeps exhaustifs','Export JSON / CSV','Priorité de file'] }
+];
+const TIERS_LIFE = [
+  { id:'life', name:'Lifetime', kicker:'À vie', price:'9,99', per:'une fois',
+    feats:['Accès illimité à vie','Tous les modules actuels et futurs','Dictionnaire complet pays & villes','Support Discord à vie'] },
+  { id:'lifepro', name:'Lifetime ultra', kicker:'Le plus choisi', price:'14,99', per:'une fois', featured:true,
+    feats:['Accès illimité à vie','Module RARE + sweeps exhaustifs','Export JSON / CSV','API access','Support prioritaire'] },
+  { id:'corp', name:'SearchTag business', kicker:'Société', price:'19,99', per:'une fois',
+    feats:['Accès illimité à vie','Serveur dédié + bridge Discord privé','Slots multi-utilisateurs','SLA 24/7'] }
+];
+
+/* ---------- DICTIONNAIRES PAYS / VILLES / MYTHES ---------- */
+const DICT_COUNTRIES = [
+  'france','allemagne','espagne','italie','portugal','belgique','suisse','pays-bas','royaume-uni',
+  'irlande','autriche','suede','norvege','danemark','finlande','islande','pologne','hongrie',
+  'roumanie','bulgarie','grece','turquie','ukraine','russie','tchequie','slovaquie','croatie',
+  'serbie','albanie','estonie','lettonie','lituanie','luxembourg','malte','chypre',
+  'etats-unis','canada','mexique','bresil','argentine','chili','perou','colombie','venezuela',
+  'cuba','jamaique','haiti','panama','costa-rica','uruguay','paraguay','bolivie','equateur',
+  'japon','chine','coree-du-sud','coree-du-nord','inde','indonesie','vietnam','thailande',
+  'philippines','malaisie','singapour','australie','nouvelle-zelande','mongolie','kazakhstan',
+  'iran','irak','israel','arabie-saoudite','emirats','qatar','koweit','liban','jordanie','syrie',
+  'egypte','maroc','algerie','tunisie','libye','nigeria','kenya','ethiopie','ghana','senegal',
+  'cote-divoire','cameroun','afrique-du-sud','madagascar','mali','niger','tchad','soudan',
+  'england','germany','spain','italy','portugal','belgium','switzerland','netherlands',
+  'united-kingdom','ireland','austria','sweden','norway','denmark','finland','iceland','poland',
+  'hungary','romania','bulgaria','greece','turkey','ukraine','russia','czechia','croatia',
+  'serbia','estonia','latvia','lithuania','luxembourg','malta','cyprus','united-states','usa',
+  'canada','mexico','brazil','argentina','chile','peru','colombia','venezuela','cuba','jamaica',
+  'haiti','panama','costa-rica','uruguay','paraguay','bolivia','ecuador','japan','china',
+  'south-korea','north-korea','india','indonesia','vietnam','thailand','philippines','malaysia',
+  'singapore','australia','new-zealand','mongolia','kazakhstan','iran','iraq','israel',
+  'saudi-arabia','emirates','qatar','kuwait','lebanon','jordan','syria','egypt','morocco',
+  'algeria','tunisia','libya','nigeria','kenya','ethiopia','ghana','senegal','ivory-coast',
+  'cameroon','south-africa','madagascar','mali','niger','chad','sudan'
+];
+
+const DICT_CITIES = [
+  'paris','marseille','lyon','toulouse','nice','nantes','montpellier','strasbourg','bordeaux',
+  'lille','rennes','reims','toulon','grenoble','dijon','angers','nimes','villeurbanne','clermont-ferrand',
+  'le-mans','aix-en-provence','brest','tours','amiens','limoges','annecy','perpignan','metz',
+  'besancon','orleans','rouen','mulhouse','caen','nancy','avignon','poitiers','versailles','pau',
+  'la-rochelle','calais','cannes','antibes','colmar','beziers','bourges','ajaccio','bastia',
+  'london','manchester','birmingham','liverpool','leeds','glasgow','edinburgh','bristol','cardiff',
+  'belfast','oxford','cambridge','york','bath','brighton','newcastle','nottingham','sheffield',
+  'new-york','los-angeles','chicago','houston','phoenix','philadelphia','san-antonio','san-diego',
+  'dallas','san-jose','austin','jacksonville','san-francisco','columbus','charlotte','indianapolis',
+  'seattle','denver','washington','boston','miami','atlanta','detroit','las-vegas','orlando',
+  'toronto','vancouver','montreal','quebec','ottawa','calgary','edmonton','winnipeg','halifax',
+  'berlin','munich','hamburg','cologne','frankfurt','stuttgart','dusseldorf','leipzig','dresden',
+  'hanover','nuremberg','bremen','heidelberg','bonn','munster',
+  'madrid','barcelone','valence','seville','bilbao','malaga','saragoza','grenade','tolede','salamanque',
+  'rome','milan','naples','turin','florence','venise','bologne','pise','verone','gennes','palerme',
+  'lisbonne','porto','braga','coimbra','faro','madere','setubal',
+  'amsterdam','rotterdam','la-haye','utrecht','eindhoven','groningue','bruges','gand','anvers','bruxelles',
+  'liege','namur','charleroi','mons','louvain',
+  'geneve','zurich','berne','lausanne','bale','lucerne','lugano','sion',
+  'vienne','salzbourg','innsbruck','graz','linz',
+  'copenhague','aarhus','odense','stockholm','gotheborg','malmo','uppsala','oslo','bergen','trondheim',
+  'helsinki','espoo','tampere','turku','reykjavik',
+  'varsovie','cracovie','gdansk','wroclaw','poznan','lodz','katowice',
+  'prague','brno','ostrava','bratislava','kosice','budapest','debrecen','szeged',
+  'bucarest','cluj-napoca','timisoara','iasi','constanta',
+  'athenes','thessalonique','patras','heraklion','sofia','plovdiv','varna',
+  'moscou','saint-petersbourg','novosibirsk','iekaterinbourg','kazan','minsk','kiev','kharkiv','odessa','lviv',
+  'istanbul','ankara','izmir','antalya','bursa','adana',
+  'tokyo','osaka','kyoto','yokohama','nagoya','sapporo','fukuoka','kobe','hiroshima','nara',
+  'pekin','shanghai','shenzhen','guangzhou','chengdu','xian','hangzhou','nanjing','wuhan','chongqing',
+  'seoul','busan','incheon','daegu','daejeon','pyongyang',
+  'mumbai','delhi','bangalore','hyderabad','chennai','kolkata','pune','ahmedabad','jaipur',
+  'bangkok','chiang-mai','phuket','hanoi','ho-chi-minh','da-nang','saigon','jakarta','bali','surabaya',
+  'kuala-lumpur','penang','singapour','manille','cebu','davao',
+  'sydney','melbourne','brisbane','perth','adelaide','canberra','gold-coast','auckland','wellington','christchurch',
+  'dubai','abu-dhabi','doha','riyad','jeddah','mecque','kuwait','manama','mascate',
+  'tel-aviv','jerusalem','haifa','beirut','damas','amman','bagdad','teheran',
+  'caire','alexandrie','casablanca','rabat','marrakech','tanger','fes','agadir',
+  'alger','oran','constantine','tunis','sfax','sousse','tripoli','benghazi',
+  'lagos','abuja','accra','nairobi','mombasa','addis-abeba','dakar','abidjan','douala','yaounde',
+  'johannesburg','le-cap','durban','pretoria','antananarivo',
+  'mexico','guadalajara','monterrey','cancun','puebla','tijuana',
+  'sao-paulo','rio-de-janeiro','brasilia','salvador','fortaleza','belo-horizonte','manaus','curitiba','recife',
+  'buenos-aires','cordoba','rosario','mendoza','la-plata',
+  'santiago','valparaiso','lima','cusco','bogota','medellin','cali','cartagene',
+  'caracas','maracaibo','port-au-prince','kingston','panama-city','san-jose','montevideo','asuncion','quito','la-paz','sucre'
+];
+
+const DICT_MYTHS = [
+  'zeus','hera','poseidon','hades','athena','apollon','artemis','ares','aphrodite',
+  'hermes','hephaistos','demeter','dionysos','persephone','persee','theseus','hercule','achille',
+  'ulysse','oedipe','jason','orphee','icare','dedale','midas','tantale','sisyphe',
+  'promethee','atlas','cronos','gaia','uranus','titans','olympe','styx','charon','cerbere',
+  'hydre','minotaure','centaure','meduse','cyclope','harpie','sirene','phoenix','pegase','chimere',
+  'sphinge','kerberos','triton','nereide','dryade','naiade','nymphe','muse','erinye','moire',
+  'jupiter','junon','neptune','pluton','minerve','mars','venus','mercure','vulcain','ceres',
+  'bacchus','proserpine','diane','cupidon','saturne','janus','vesta','flore','bellone',
+  'thor','odin','loki','freya','frigg','balder','heimdall','tyr','hel','fenrir',
+  'jormungandr','valkyrie','valkyries','yggdrasil','asgard','valhalla','ragnarok','mimir','njord','skadi',
+  'ra','isis','osiris','horus','anubis','seth','thot','bastet','sekhmet','hathor','ptah','amun',
+  'sobek','nephthys','maat','khepri','apophis','pharaoh','cleopatre','tutankhamun','nefertiti',
+  'gilgamesh','enkidu','ishtar','marduk','tiamat','humbaba','uttnapishtim',
+  'quetzalcoatl','tezcatlipoca','huitzilopochtli','tlaloc','coatlicue','xibalba','itzamna','kukulkan',
+  'shiva','vishnu','brahma','ganesh','krishna','rama','hanuman','durga','kali','lakshmi','saraswati',
+  'indra','agni','varuna','yama','garuda','naga','rakshasa','asura','deva','karma',
+  'amaterasu','susanoo','tsukuyomi','izanagi','izanami','raijin','fujin','inari','kitsune','oni',
+  'tengu','ryujin','hachiman','benten','bishamonten','ebisu','daikokuten','fukurokuju','jurojin','benzaiten',
+  'cuchulainn','morrigan','dagda','lugh','brigid','tuatha','banshee','selkie','leprechaun','fomorian',
+  'merlin','arthur','guinevere','lancelot','gawain','morgane','excalibur','avalon','camelot','galaad',
+  'percival','tristan','isolde','nimue','mab','oberon','titania','puck',
+  'dracula','vlad','frankenstein','moby-dick','beowulf','grendel','eurydice',
+  'lilith','adam','eve','cain','abel','samson','delilah','david','goliath','salomon','moise',
+  'archange','michael','gabriel','raphael','uriel','lucifer','satan','belzebuth','azazel',
+  'baphomet','mephistopheles','faust','pandore','oracle','sibylle','pythie',
+  'chiron','argos','calypso','circe','penelope','helene','troie','sparte','mycenes','crete',
+  'labyrinthe','delphes','mount-olympus','atlantide','eldorado','shambhala','agartha','yperboree',
+  'midgard','niflheim','muspellheim','jotunheim','alfheim','svartalfheim','helheim','bifrost'
+];
+
+function pickDict(key){
+  switch(key){
+    case 'country': case 'country2': return DICT_COUNTRIES;
+    case 'city': case 'cityfr': case 'cityus': return DICT_CITIES;
+    case 'myth': return DICT_MYTHS;
+    case 'fr': return DICT_CITIES.concat(['amour','lumiere','espoir','liberte','victoire','soleil','lune','etoile']);
+    case 'en': return ['freedom','liberty','victory','hope','light','shadow','phoenix','wolf','raven'];
+    default: return DICT_COUNTRIES.concat(DICT_CITIES, DICT_MYTHS);
+  }
+}
+
+/* ---------- AVATAR PLACEHOLDER ---------- */
+const PLACEHOLDER_AVATAR = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='72' height='72'%3E%3Crect width='72' height='72' fill='%23160d28'/%3E%3Ccircle cx='36' cy='28' r='14' fill='%235a4f75'/%3E%3Cpath d='M10 72c4-16 16-22 26-22s22 6 26 22' fill='%235a4f75'/%3E%3C/svg%3E";
+
+/* MD5 minimal — pour Gravatar */
+async function md5(str){
+  const enc = new TextEncoder().encode(str);
+  const buf = await crypto.subtle.digest('MD5', enc).catch(()=>null);
+  if(buf) return Array.from(new Uint8Array(buf)).map(b=>b.toString(16).padStart(2,'0')).join('');
+  let h = 0;
+  for(let i=0;i<str.length;i++){ h = ((h<<5)-h) + str.charCodeAt(i); h |= 0; }
+  return Math.abs(h).toString(16).padStart(32,'0');
+}
+
+/* ============================================================
+   UsernameSearchModule — clean, self-contained OSINT module
+   ============================================================ */
+const UsernameSearchModule = {
+  sources: [
+    { name:'GitHub',     fn:'github' },
+    { name:'GitLab',     fn:'gitlab' },
+    { name:'Reddit',     fn:'reddit' },
+    { name:'Roblox',     fn:'roblox' },
+    { name:'Twitch',     fn:'twitch' },
+    { name:'Steam',      fn:'steam' },
+    { name:'X / Twitter',fn:'twitter' },
+    { name:'Instagram',  fn:'instagram' },
+    { name:'TikTok',     fn:'tiktok' },
+    { name:'YouTube',    fn:'youtube' },
+    { name:'Pinterest',  fn:'pinterest' },
+    { name:'Telegram',   fn:'telegram' },
+    { name:'Spotify',    fn:'spotify' },
+    { name:'SoundCloud', fn:'soundcloud' },
+    { name:'DeviantArt', fn:'deviantart' },
+    { name:'Medium',     fn:'medium' },
+    { name:'Patreon',    fn:'patreon' },
+    { name:'Discord',    fn:'discord' }
+  ],
+
+  normalize(username) {
+    return String(username || '').trim().replace(/^@/, '');
+  },
+
+  async lookup(username) {
+    const results = [];
+    const q = encodeURIComponent(username);
+
+    // GitHub — avatar + bio + name
+    try {
+      const r = await fetch('https://api.github.com/users/' + q);
+      if (r.ok) {
+        const d = await r.json();
+        results.push({
+          source:'GitHub', found:true, url:d.html_url, avatar:d.avatar_url,
+          name:d.name || username, bio:d.bio || '', followers:d.followers,
+          created:d.created_at, company:d.company || '', location:d.location || ''
+        });
+      } else results.push({ source:'GitHub', found:false });
+    } catch (_) { results.push({ source:'GitHub', found:false }); }
+
+    // Gravatar — MD5 of lowercase username
+    try {
+      const hash = await md5(username.toLowerCase().trim());
+      const url = 'https://www.gravatar.com/avatar/' + hash + '?d=404&s=200';
+      const r = await fetch(url, { method:'HEAD' });
+      if (r.ok) results.push({ source:'Gravatar', found:true, url:'https://gravatar.com/' + hash, avatar:url });
+      else results.push({ source:'Gravatar', found:false });
+    } catch (_) { results.push({ source:'Gravatar', found:false }); }
+
+    // Reddit — public JSON
+    try {
+      const r = await fetch('https://www.reddit.com/user/' + q + '/about.json');
+      if (r.ok) {
+        const d = await r.json();
+        const u = d.data;
+        results.push({
+          source:'Reddit', found:true, url:'https://reddit.com/u/' + username,
+          avatar:u.icon_img || '', name:u.name,
+          karma:(u.link_karma || 0) + (u.comment_karma || 0),
+          created:u.created_utc ? new Date(u.created_utc * 1000).toISOString() : ''
+        });
+      } else results.push({ source:'Reddit', found:false });
+    } catch (_) { results.push({ source:'Reddit', found:false }); }
+
+    // Manual-check sources (CORS-blocked from static origin)
+    const others = [
+      { source:'GitLab',     url:'https://gitlab.com/' + username },
+      { source:'Twitch',     url:'https://twitch.tv/' + username },
+      { source:'Steam',      url:'https://steamcommunity.com/id/' + username },
+      { source:'Roblox',     url:'https://www.roblox.com/user.aspx?username=' + username },
+      { source:'Instagram',  url:'https://instagram.com/' + username },
+      { source:'TikTok',     url:'https://tiktok.com/@' + username },
+      { source:'YouTube',    url:'https://youtube.com/@' + username },
+      { source:'Pinterest',  url:'https://pinterest.com/' + username },
+      { source:'DeviantArt', url:'https://deviantart.com/' + username },
+      { source:'SoundCloud', url:'https://soundcloud.com/' + username },
+      { source:'Telegram',   url:'https://t.me/' + username },
+      { source:'Twitter',    url:'https://x.com/' + username }
+    ];
+    others.forEach(o => results.push({ ...o, found:null }));
+
+    return results;
+  },
+
+  render(username, results) {
+    const card    = document.getElementById('profileCard');
+    const grid    = document.getElementById('pGrid');
+    const avatar  = document.getElementById('pAvatar');
+    const nameEl  = document.getElementById('pName');
+    const handle  = document.getElementById('pHandle');
+    const metaEl  = document.getElementById('pMeta');
+    if (!card) return null;
+
+    const found = results.filter(r => r.found);
+    const gh    = results.find(r => r.source === 'GitHub' && r.found);
+    const red   = results.find(r => r.source === 'Reddit' && r.found);
+    const grav  = results.find(r => r.source === 'Gravatar' && r.found);
+
+    let av = PLACEHOLDER_AVATAR;
+    if (gh && gh.avatar) av = gh.avatar;
+    else if (red && red.avatar) av = red.avatar;
+    else if (grav && grav.avatar) av = grav.avatar;
+    avatar.src = av;
+    avatar.onerror = () => { avatar.src = PLACEHOLDER_AVATAR; };
+
+    nameEl.textContent = (gh && gh.name) || (red && red.name) || username;
+    handle.textContent = '@' + username;
+    metaEl.textContent = found.length + ' compte(s) trouvé(s) · ' +
+                         (results.length - found.length) + ' non détecté(s)';
+
+    grid.innerHTML = '';
+    results.forEach(r => {
+      const el = document.createElement('div');
+      el.className = 'pbadge ' + (r.found === true ? 'found' : 'miss');
+      const dot = document.createElement('span');   dot.className = 'dotp';
+      const lbl = document.createElement('span');   lbl.textContent = r.source;
+      el.appendChild(dot); el.appendChild(lbl);
+      if (r.url) el.onclick = () => window.open(r.url, '_blank');
+      grid.appendChild(el);
+    });
+
+    card.classList.add('show');
+    return { found, gh, red, grav };
+  },
+
+  buildContext(username, results) {
+    const found = results.filter(r => r.found);
+    let ctx = 'Cible username: ' + username + '\n';
+    ctx += 'Résultats OSINT:\n';
+    results.forEach(r => {
+      if (r.found) {
+        ctx += '  [+] ' + r.source + ' — ' + (r.url || 'trouvé') + '\n';
+        if (r.name)      ctx += '      name: ' + r.name + '\n';
+        if (r.bio)       ctx += '      bio: ' + r.bio + '\n';
+        if (r.followers) ctx += '      followers: ' + r.followers + '\n';
+        if (r.karma)     ctx += '      karma: ' + r.karma + '\n';
+        if (r.created)   ctx += '      created: ' + r.created + '\n';
+        if (r.location)  ctx += '      location: ' + r.location + '\n';
+        if (r.company)   ctx += '      company: ' + r.company + '\n';
+      } else if (r.found === false) {
+        ctx += '  [-] ' + r.source + ' — non trouvé\n';
+      }
+    });
+    ctx += '\nAnalyse ce profil : identité probable, centres d\'intérêt, pays/région, risques, cohérence entre comptes. Réponds en français, concis, format bullet.';
+    return ctx;
+  },
+
+  async run(usernameRaw) {
+    const username = this.normalize(usernameRaw);
+    if (!username) return null;
+
+    const termBody = document.getElementById('termBody');
+    tprompt(termBody, 'osint lookup: ' + username);
+    tline(termBody, 'dim', '[+] interrogation des sources publiques...');
+
+    const results = await this.lookup(username);
+
+    results.forEach(r => {
+      if (r.found === true)       tline(termBody, 'ok',  '  [+] ' + r.source + ' → ' + (r.url || 'trouvé'));
+      else if (r.found === false) tline(termBody, 'dim', '  [-] ' + r.source + ' → non trouvé');
+      else                        tline(termBody, 'dim', '  [~] ' + r.source + ' → vérification manuelle');
+    });
+
+    const foundCount = results.filter(r => r.found === true).length;
+    tline(termBody, 'val', '[+] ' + foundCount + ' compte(s) confirmé(s) sur ' + results.length + ' sources');
+
+    const meta = this.render(username, results);
+    tline(termBody, 'ok', '[+] profil généré');
+
+    const aiCtx = this.buildContext(username, results);
+    deepseekAnalyze(aiCtx);
+
+    return { username, results, meta };
+  }
+};
+
+function $(s){ return document.querySelector(s); }
+
+/* ---------- MODULES ---------- */
+function initModules(){
+  var modules = document.querySelectorAll('.module');
+  modules.forEach(function(card){
+    var head = card.querySelector('.module-head');
+    var title = card.querySelector('.module-title');
+    var desc = card.querySelector('.module-desc');
+    [head, title, desc].forEach(function(el){
+      if(!el) return;
+      el.addEventListener('click', function(e){
+        if(e.target.closest('.sub-btn')) return;
+        if(e.target.closest('.osint-box')) return;
+        var isOpen = card.classList.contains('open');
+        document.querySelectorAll('.module.open').forEach(function(o){
+          if(o !== card) o.classList.remove('open');
+        });
+        card.classList.toggle('open', !isOpen);
+      });
+    });
+  });
+
+  document.querySelectorAll('.sub-btn').forEach(function(btn){
+    btn.addEventListener('click', function(e){
+      e.stopPropagation();
+      var cmdName = btn.getAttribute('data-cmd');
+      var cat = btn.getAttribute('data-cat') || '';
+      var alias = btn.getAttribute('data-alias') || '';
+      openModal({cmd: cmdName, alias: alias, desc: (btn.querySelector('.d')||{}).textContent || ''}, {id:cat, title: cat.toUpperCase()});
+    });
+  });
+}
+
+/* ---------- PRICING ---------- */
+function tierCard(t){
+  var el = document.createElement('div');
+  el.className = 'ptier' + (t.featured ? ' featured' : '');
+  el.innerHTML =
+    '<div class="ptier-head">' +
+      '<div class="ptier-namewrap">' +
+        '<div class="ptier-kicker">' + (t.kicker || 'Accès') + '</div>' +
+        '<div class="ptier-name">' + t.name + '</div>' +
+      '</div>' +
+      '<div class="ptier-price">' +
+        '<span class="num">' + t.price + ' €</span>' +
+        '<span class="per">' + (t.per || '') + '</span>' +
+      '</div>' +
+    '</div>' +
+    '<div class="ptier-chev">▾</div>' +
+    '<div class="ptier-body">' +
+      '<ul>' + t.feats.map(function(f){ return '<li>' + f + '</li>'; }).join('') + '</ul>' +
+      '<button class="ptier-cta" data-tier="' + t.id + '">Choisir ' + t.name + '</button>' +
+    '</div>';
+
+  el.querySelector('.ptier-head').addEventListener('click', function(){ el.classList.toggle('open'); });
+  el.querySelector('.ptier-chev').addEventListener('click', function(e){ e.stopPropagation(); el.classList.toggle('open'); });
+  el.querySelector('.ptier-cta').addEventListener('click', function(e){ e.stopPropagation(); chooseTier(t); });
+  return el;
+}
+
+function initPricing(){
+  var abos = document.getElementById('tiersAbos');
+  var life = document.getElementById('tiersLife');
+  if(!abos || !life) return;
+  abos.innerHTML = ''; life.innerHTML = '';
+  TIERS_ABO.forEach(function(t){ abos.appendChild(tierCard(t)); });
+  TIERS_LIFE.forEach(function(t){ life.appendChild(tierCard(t)); });
+}
+
+function chooseTier(t){
+  var titleEl = document.getElementById('ticketTitle');
+  if(titleEl) titleEl.innerHTML = 'Vous avez choisi : <br>' + t.name;
+  var ticketModal = document.getElementById('ticketModal');
+  if(ticketModal) ticketModal.classList.add('open');
+  try {
+    fetch('/api/scan', {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({command:'+achat '+t.id, module:'purchase', user: state.user ? state.user.email : null, plan:t.id, price:t.price})
+    }).catch(function(){});
+  } catch(_) {}
+}
+
+/* ---------- MODAL SCAN ---------- */
+var currentCmd = null;
+
+function openModal(c, cat){
+  currentCmd = c;
+  var title = document.getElementById('modalTitle');
+  var cmd = document.getElementById('modalCmd');
+  var desc = document.getElementById('modalDesc');
+  var input = document.getElementById('modalInput');
+  var log = document.getElementById('modalLog');
+  if(title) title.textContent = c.cmd;
+  if(cmd) cmd.textContent = '+' + c.cmd + (c.alias ? '  ·  alias: +' + c.alias : '');
+  if(desc) desc.textContent = (c.desc || '') + ' · ' + (cat && cat.title ? cat.title : '');
+  if(input) { input.value = ''; input.placeholder = 'ex: 15 — nombre de résultats (optionnel)'; }
+  if(log) log.innerHTML = '<span class="dim">$ ></span> <span class="cmd">prêt.</span>';
+  var m = document.getElementById('modal');
+  if(m) m.classList.add('open');
+  setTimeout(function(){ if(input) input.focus(); }, 100);
+}
+
+function closeModal(){
+  var m = document.getElementById('modal');
+  if(m) m.classList.remove('open');
+  currentCmd = null;
+}
+
+/* ---------- GATE ---------- */
+function requirePlan(){
+  if(state.plan !== 'free') return true;
+  closeModal();
+  switchTab('pricing');
+  return false;
+}
+
+/* ---------- TERMINAL ---------- */
+function tline(el, cls, txt){
+  if(!el) return;
+  var span = document.createElement('span');
+  span.className = cls;
+  span.textContent = txt + '\n';
+  el.appendChild(span);
+  el.scrollTop = el.scrollHeight;
+}
+function tprompt(el, cmd){
+  if(!el) return;
+  el.innerHTML = '';
+  tline(el, 'cmd', '$ > ' + cmd);
+}
+
+/* ---------- DEEPSEEK ---------- */
+async function deepseekAnalyze(promptText){
+  var dsBody = document.getElementById('dsBody');
+  if(!dsBody) return;
+  tprompt(dsBody, 'deepseek — analyse de profil');
+  tline(dsBody, 'dim', '[+] préparation du contexte...');
+  if(!state.dsKey){
+    tline(dsBody, 'warn', '[ds] clé DeepSeek manquante');
+    tline(dsBody, 'dim', '    → clique sur 🔑 saisir ma clé DeepSeek');
+    return;
+  }
+  tline(dsBody, 'dim', '[+] envoi à DeepSeek (deepseek-chat)...');
+  try {
+    var r = await fetch('https://api.deepseek.com/chat/completions', {
+      method:'POST',
+      headers:{'Content-Type':'application/json','Authorization':'Bearer ' + state.dsKey},
+      body: JSON.stringify({
+        model:'deepseek-chat',
+        messages:[
+          {role:'system', content:'Tu es un analyste OSINT. Réponds en français, concis, structuré en lignes courtes.'},
+          {role:'user', content: promptText}
+        ],
+        stream:false,
+        temperature:0.7
+      })
+    });
+    if(!r.ok){
+      var errTxt = await r.text();
+      tline(dsBody, 'warn', '[ds] erreur ' + r.status);
+      tline(dsBody, 'dim', '    → ' + errTxt.slice(0, 180));
+      return;
+    }
+    var data = await r.json();
+    var out = (data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content) || '(vide)';
+    out = out.trim();
+    tline(dsBody, 'ok', '[+] réponse DeepSeek :');
+    out.split('\n').forEach(function(l){ tline(dsBody, 'val', l); });
+  } catch(e){
+    tline(dsBody, 'warn', '[ds] exception: ' + e.message);
+  }
+}
+
+/* ---------- TAB SWITCH ---------- */
+function switchTab(tab){
+  document.querySelectorAll('.tab-panel').forEach(function(p){ p.classList.add('hidden'); });
+  var panel = document.getElementById(tab);
+  if(panel) panel.classList.remove('hidden');
+  var pills = document.querySelectorAll('.nav-pill');
+  pills.forEach(function(p){ p.classList.remove('active'); });
+  pills.forEach(function(p){ if(p.getAttribute('data-tab') === tab) p.classList.add('active'); });
+  window.scrollTo({top:0, behavior:'smooth'});
+}
+
+/* ---------- AUTH UI ---------- */
+function updateAuthUI(){
+  var btn = document.getElementById('openAuth');
+  if(btn) btn.textContent = state.user ? state.user.email : 'Connexion';
+  var planEl = document.getElementById('sPlan');
+  if(planEl) planEl.textContent = state.plan.charAt(0).toUpperCase() + state.plan.slice(1);
+}
+function setUser(pseudo){
+  state.user = {email: pseudo};
+  try { localStorage.setItem('st_user', JSON.stringify(state.user)); } catch(_) {}
+  updateAuthUI();
+  closeAuth();
+}
+function openAuth(){ var m = document.getElementById('authModal'); if(m) m.classList.add('open'); }
+function closeAuth(){ var m = document.getElementById('authModal'); if(m) m.classList.remove('open'); }
+
+/* ---------- BOOT ---------- */
+function boot(){
+  initModules();
+  initPricing();
+  updateAuthUI();
+
+  document.querySelectorAll('.nav-pill').forEach(function(p){
+    p.addEventListener('click', function(){ switchTab(p.getAttribute('data-tab')); });
+  });
+
+  /* OSINT bouton + input (top bar) */
+  var osintBtn = document.getElementById('osintBtn');
+  var osintInput = document.getElementById('osintInput');
+  if(osintBtn) osintBtn.addEventListener('click', async function(){
+    if(!requirePlan()) return;
+    await UsernameSearchModule.run(osintInput.value);
+  });
+  if(osintInput) osintInput.addEventListener('keydown', async function(e){
+    if(e.key === 'Enter'){
+      if(!requirePlan()) return;
+      await UsernameSearchModule.run(osintInput.value);
+    }
+  });
+
+  /* OSINT PROFILE module (M-01) — wiring */
+  var modOsintBtn   = document.getElementById('modOsintBtn');
+  var modOsintInput = document.getElementById('modOsintInput');
+  if(modOsintBtn) modOsintBtn.addEventListener('click', async function(){
+    if(!requirePlan()) return;
+    await UsernameSearchModule.run(modOsintInput.value);
+  });
+  if(modOsintInput) modOsintInput.addEventListener('keydown', async function(e){
+    if(e.key === 'Enter'){
+      if(!requirePlan()) return;
+      await UsernameSearchModule.run(modOsintInput.value);
+    }
+  });
+
+  var btnScan = document.getElementById('btnScan');
+  if(btnScan) btnScan.addEventListener('click', async function(){
+    if(!requirePlan()) return;
+    var target = prompt('Username à traquer ?', 'zeus');
+    if(!target) return;
+    await UsernameSearchModule.run(target);
+  });
+
+  var btnGoPremium = document.getElementById('btnGoPremium');
+  if(btnGoPremium) btnGoPremium.addEventListener('click', function(){ switchTab('pricing'); });
+
+  /* ---------- REDEEM KEY (clé d'accès payante) ---------- */
+  async function redeemKey(){
+    var input = document.getElementById('redeemKeyInput');
+    var msg = document.getElementById('redeemKeyMsg');
+    if(!input || !msg) return;
+    var key = (input.value || '').trim().toUpperCase();
+    if(!key){
+      msg.textContent = '⚠️  Entre une clé.';
+      msg.style.color = 'var(--amber)';
+      return;
+    }
+    msg.textContent = 'Vérification...';
+    msg.style.color = 'var(--muted)';
+    try {
+      var r = await fetch('/api/redeem', {
+        method:'POST',
+        headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({key: key})
+      });
+      var data = await r.json().catch(function(){ return {}; });
+      if(r.ok && data.ok){
+        state.plan = data.tier;
+        try {
+          localStorage.setItem('st_plan', state.plan);
+          if(data.expires_at) localStorage.setItem('st_plan_expires', data.expires_at);
+          else localStorage.removeItem('st_plan_expires');
+        } catch(_) {}
+        updateAuthUI();
+        msg.textContent = '✅  Accès ' + data.label + ' activé.';
+        msg.style.color = 'var(--green)';
+        input.value = '';
+      } else if(data.error === 'ALREADY_USED'){
+        msg.textContent = '❌  Clé déjà utilisée.';
+        msg.style.color = 'var(--red)';
+      } else {
+        msg.textContent = '❌  Clé invalide.';
+        msg.style.color = 'var(--red)';
+      }
+    } catch(e){
+      msg.textContent = '⚠️  Bridge hors-ligne, réessaie.';
+      msg.style.color = 'var(--amber)';
+    }
+  }
+  var redeemKeyBtn = document.getElementById('redeemKeyBtn');
+  if(redeemKeyBtn) redeemKeyBtn.addEventListener('click', redeemKey);
+  var redeemKeyInput = document.getElementById('redeemKeyInput');
+  if(redeemKeyInput) redeemKeyInput.addEventListener('keydown', function(e){
+    if(e.key === 'Enter') redeemKey();
+  });
+
+  var btnModalRun = document.getElementById('modalRun');
+  if(btnModalRun) btnModalRun.addEventListener('click', async function(){
+    if(!currentCmd) return;
+    if(!requirePlan()) return;
+    var input = document.getElementById('modalInput');
+    var arg = input ? input.value.trim() : '';
+    var fullCmd = '+' + currentCmd.cmd + (arg ? ' ' + arg : '');
+    var modalLog = document.getElementById('modalLog');
+    tprompt(modalLog, fullCmd);
+    tline(modalLog, 'dim', '[+] envoi au bot discord...');
+
+    var dictKey = '';
+    if(currentCmd.cmd.indexOf('country') !== -1) dictKey = 'country';
+    else if(currentCmd.cmd.indexOf('cityfr') !== -1) dictKey = 'cityfr';
+    else if(currentCmd.cmd.indexOf('cityus') !== -1) dictKey = 'cityus';
+    else if(currentCmd.cmd.indexOf('city') !== -1) dictKey = 'city';
+    else if(currentCmd.cmd.indexOf('myth') !== -1) dictKey = 'myth';
+    else if(currentCmd.cmd.indexOf('vanityfr') !== -1) dictKey = 'fr';
+    else if(currentCmd.cmd.indexOf('vanityen') !== -1) dictKey = 'en';
+    var dict = pickDict(dictKey);
+    var n = Math.min(dict.length, 6 + Math.floor(Math.random()*6));
+    var sample = dict.slice().sort(function(){return Math.random()-0.5;}).slice(0, n);
+    sample.forEach(function(c){ tline(modalLog, 'dim', '    → candidat: ' + c); });
+
+    try {
+      var r = await fetch('/api/scan', {
+        method:'POST',
+        headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({command: fullCmd, module: currentCmd.cmd, user: state.user ? state.user.email : null, plan: state.plan, candidates: sample})
+      });
+      if(r.ok){
+        var data = await r.json();
+        tline(modalLog, 'ok', '[+] commande exécutée');
+        if(data.found) data.found.forEach(function(f){ tline(modalLog, 'val', '    → ' + f); });
+      } else {
+        tline(modalLog, 'warn', '[bot] réponse ' + r.status);
+      }
+    } catch(e){
+      tline(modalLog, 'warn', '[bot] bridge hors-ligne');
+      tline(modalLog, 'dim', '    → commande: ' + fullCmd);
+    }
+    try { navigator.clipboard.writeText(fullCmd); tline(modalLog, 'dim', '    → copié: ' + fullCmd); } catch(_) {}
+    deepseekAnalyze('Commande exécutée : ' + fullCmd + '. Dictionnaire: ' + dictKey + '. Génère un profil probable et les risques associés.');
+  });
+
+  var modalClose = document.getElementById('modalClose');
+  if(modalClose) modalClose.addEventListener('click', closeModal);
+  var modal = document.getElementById('modal');
+  if(modal) modal.addEventListener('click', function(e){ if(e.target.id === 'modal') closeModal(); });
+
+  var authClose = document.getElementById('authClose');
+  if(authClose) authClose.addEventListener('click', closeAuth);
+  var authModal = document.getElementById('authModal');
+  if(authModal) authModal.addEventListener('click', function(e){ if(e.target.id === 'authModal') closeAuth(); });
+
+  var openAuthBtn = document.getElementById('openAuth');
+  if(openAuthBtn) openAuthBtn.addEventListener('click', function(){
+    if(state.user){
+      if(confirm('Se déconnecter ?')){
+        state.user = null; state.plan = 'free';
+        try { localStorage.removeItem('st_user'); localStorage.setItem('st_plan','free'); } catch(_) {}
+        updateAuthUI();
+      }
+    } else openAuth();
+  });
+
+  var toRegister = document.getElementById('toRegister');
+  if(toRegister) toRegister.addEventListener('click', function(e){
+    e.preventDefault();
+    document.getElementById('authLogin').classList.add('hidden');
+    document.getElementById('authRegister').classList.remove('hidden');
+    document.getElementById('authTitle').textContent = 'Inscription';
+  });
+  var toLogin = document.getElementById('toLogin');
+  if(toLogin) toLogin.addEventListener('click', function(e){
+    e.preventDefault();
+    document.getElementById('authRegister').classList.add('hidden');
+    document.getElementById('authLogin').classList.remove('hidden');
+    document.getElementById('authTitle').textContent = 'Connexion';
+  });
+
+  var btnLogin = document.getElementById('btnLogin');
+  if(btnLogin) btnLogin.addEventListener('click', function(){
+    var e = document.getElementById('authEmail').value.trim();
+    var p = document.getElementById('authPass').value;
+    if(!e || !p) return alert('Pseudonyme et mot de passe requis.');
+    setUser(e);
+  });
+  var btnRegister = document.getElementById('btnRegister');
+  if(btnRegister) btnRegister.addEventListener('click', function(){
+    var e = document.getElementById('regEmail').value.trim();
+    var p = document.getElementById('regPass').value;
+    if(!e || p.length < 8) return alert('Pseudonyme valide + mot de passe 8+ requis.');
+    setUser(e);
+  });
+
+  function discordAuth(){
+    var clientId = 'TON_CLIENT_ID';
+    var redirect = encodeURIComponent(window.location.origin + '/auth/discord/callback');
+    window.location.href = 'https://discord.com/oauth2/authorize?client_id=' + clientId + '&response_type=code&redirect_uri=' + redirect + '&scope=identify%20email';
+  }
+  var bd1 = document.getElementById('btnDiscord');
+  var bd2 = document.getElementById('btnDiscord2');
+  if(bd1) bd1.addEventListener('click', discordAuth);
+  if(bd2) bd2.addEventListener('click', discordAuth);
+
+  var pRecherche = document.getElementById('pRecherche');
+  if(pRecherche) pRecherche.addEventListener('click', function(){ switchTab('home'); });
+  var pDeco = document.getElementById('pDeco');
+  if(pDeco) pDeco.addEventListener('click', function(){
+    if(state.user){
+      if(confirm('Déconnexion ?')){
+        state.user = null; state.plan = 'free';
+        try { localStorage.removeItem('st_user'); localStorage.setItem('st_plan','free'); } catch(_) {}
+        updateAuthUI();
+      }
+    } else openAuth();
+  });
+
+  var ticketClose = document.getElementById('ticketClose');
+  if(ticketClose) ticketClose.addEventListener('click', function(){
+    document.getElementById('ticketModal').classList.remove('open');
+  });
+  var ticketModal = document.getElementById('ticketModal');
+  if(ticketModal) ticketModal.addEventListener('click', function(e){
+    if(e.target.id === 'ticketModal') ticketModal.classList.remove('open');
+  });
+  var ticketBtn = document.getElementById('ticketBtn');
+  if(ticketBtn) ticketBtn.addEventListener('click', function(){
+    window.open(DISCORD_INVITE, '_blank');
+  });
+
+  var btnDsKey = document.getElementById('btnDsKey');
+  if(btnDsKey) btnDsKey.addEventListener('click', function(){
+    var k = prompt('Colle ta clé API DeepSeek (sk-...)', state.dsKey);
+    if(k && k.trim()){
+      state.dsKey = k.trim();
+      try { localStorage.setItem('st_ds_key', state.dsKey); } catch(_) {}
+      btnDsKey.textContent = '🔑 clé DeepSeek enregistrée — modifier';
+      var dsBody = document.getElementById('dsBody');
+      tprompt(dsBody, 'clé DeepSeek enregistrée');
+      tline(dsBody, 'ok', '[ds] prêt — relance un scan');
+    }
+  });
+  if(state.dsKey && btnDsKey) btnDsKey.textContent = '🔑 clé DeepSeek enregistrée — modifier';
+
+  function tickUTC(){
+    var el = document.getElementById('utc');
+    if(el) el.textContent = 'UTC ' + new Date().toISOString().slice(11,19);
+  }
+  setInterval(tickUTC, 1000);
+  tickUTC();
+
+  var STATS = {scans:2415, lat:388};
+  setInterval(function(){
+    STATS.scans += Math.floor(Math.random()*3);
+    STATS.lat = 350 + Math.floor(Math.random()*90);
+    var s1 = document.getElementById('sScans');
+    var s2 = document.getElementById('sLat');
+    if(s1) s1.textContent = STATS.scans.toLocaleString('fr-FR');
+    if(s2) s2.textContent = STATS.lat;
+  }, 4000);
+}
+
+if(document.readyState === 'loading'){
+  document.addEventListener('DOMContentLoaded', boot);
+} else {
+  boot();
+}
+</script>
+</body>
+</html>
