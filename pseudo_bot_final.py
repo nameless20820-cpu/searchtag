@@ -15,6 +15,7 @@ import time
 import csv
 import math
 import string
+import secrets
 import traceback
 from datetime import datetime
 from collections import defaultdict
@@ -1322,16 +1323,20 @@ intents = discord.Intents.default()
 intents.message_content = True
 bot = commands.Bot(command_prefix=PREFIX, intents=intents, help_command=None)
 _watch_started = False
+_access_loop_started = False
 
 
 @bot.event
 async def on_ready():
-    global TOTAL_CMDS, _watch_started
+    global TOTAL_CMDS, _watch_started, _access_loop_started
     TOTAL_CMDS = len(bot.commands)
     print(f"[*] {bot.user} connecté — meanings v4.0 — {TOTAL_CMDS} commandes")
     if not _watch_started:
         _watch_started = True
         bot.loop.create_task(watch_loop())
+    if not _access_loop_started:
+        _access_loop_started = True
+        bot.loop.create_task(access_expiry_loop())
 
 
 @bot.event
@@ -4243,6 +4248,7 @@ async def _start_web():
     app.router.add_get("/health", _web_health)
     app.router.add_post("/api/scan", _web_scan)
     app.router.add_post("/api/osint", _web_osint)
+    app.router.add_post("/api/redeem", _web_redeem)
     app.router.add_options("/{tail:.*}", _web_options)
     runner = web.AppRunner(app)
     await runner.setup()
