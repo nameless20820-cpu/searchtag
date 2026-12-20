@@ -42,7 +42,7 @@ for _fname, _url in _WORDLISTS.items():
 
 # ── CONFIG ────────────────────────────────────────────────────────────────────
 BOT_TOKEN   = os.environ.get("BOT_TOKEN",  "").strip()
-USER_TOKEN  = os.environ.get("USER_TOKEN", "").strip()
+USER_TOKEN  = os.environ.get("USER_TOKEN", "").strip().strip('"\'').strip()
 CHECK_DELAY = 0.3
 MAX_RESULTS = 15
 PARALLEL    = 5
@@ -1075,6 +1075,29 @@ async def build_pool_async(*args, **kwargs):
     return await asyncio.to_thread(build_pool, *args, **kwargs)
 
 
+# ── DIAGNOSTIC : pourquoi le check a échoué ? ────────────────────────────────
+LAST_POMELO: dict = {"status": "none", "body": "", "ts": 0.0}
+
+
+def _fail_desc():
+    """Message précis selon la dernière réponse réelle de Discord (au lieu d'un message générique)."""
+    st, body = LAST_POMELO.get("status"), LAST_POMELO.get("body", "")
+    if st == "none":
+        return "> Aucune requête n'a encore été envoyée. Relance, puis fais `+tokentest`."
+    if st == 401:
+        return ("> **401 — token invalide ou expiré.**\n> Le token a été révoqué (changement de mot de passe, "
+                "déconnexion, 2FA) ou mal copié.\n> Recopie-le dans `USER_TOKEN` sur Railway, sans guillemets, puis redéploie.")
+    if st == 403:
+        return ("> **403 — Discord refuse la requête.**\n> Causes fréquentes : compte à vérifier (email/téléphone) ou "
+                "verrouillé, captcha exigé, ou IP du serveur (Railway) bloquée.\n"
+                f"> Détail : `{body[:150]}`")
+    if st == 400:
+        return f"> **400 — requête refusée par Discord.**\n> Détail : `{body[:150]}`"
+    if st is None:
+        return f"> **Erreur réseau** vers Discord.\n> Détail : `{body[:150]}`"
+    return f"> **Réponse inattendue ({st}).**\n> Détail : `{body[:150]}`\n> Fais `+tokentest` pour diagnostiquer."
+
+
 # ── CHECK PSEUDO ──────────────────────────────────────────────────────────────
 async def check_available(session, username):
     if not USER_TOKEN:
@@ -1084,6 +1107,7 @@ async def check_available(session, username):
         async with session.post(url, json={"username": username},
                 headers=get_user_headers(), timeout=aiohttp.ClientTimeout(total=5)) as r:
             body = await r.text()
+            LAST_POMELO.update({"status": r.status, "body": body[:300], "ts": time.time()})
             print(f"[DEBUG] pomelo {username} → {r.status} {body[:120]}", flush=True)
             if r.status == 200:
                 STATS["checked"] += 1
@@ -1107,6 +1131,7 @@ async def check_available(session, username):
                 print(f"[DEBUG] pomelo RATE_LIMITED — cooldown {retry:.1f}s", flush=True)
                 return "RATE_LIMITED"
     except Exception as ex:
+        LAST_POMELO.update({"status": None, "body": f"{type(ex).__name__}: {ex}", "ts": time.time()})
         print(f"[DEBUG] pomelo exception: {ex}", flush=True)
     return None
 
@@ -1266,7 +1291,7 @@ async def run_scan(ctx, word_list, label, color, flag,
         remaining = max(0, int(RATE["until"] - time.time()))
         desc = (f"> Rate limit Discord active — réessaie dans ~`{remaining}s`.\n> (logs `[DEBUG] pomelo` pour détails)"
                 if remaining > 0 else
-                "> Token invalide ou expiré — vérifie `USER_TOKEN`.\n> Ou rate limit dépassée, réessaie dans quelques secondes.")
+                _fail_desc())
         await msg.edit(embed=discord.Embed(
             title="❌  Token refusé ou limite Discord",
             description=desc,
@@ -1471,7 +1496,7 @@ def _make_combo_cmd(length: int, mode: str, flag: str, label: str, color_key: st
         if not found and checked == 0:
             remaining = max(0, int(RATE["until"] - time.time()))
             desc = (f"> Rate limit — réessaie dans ~`{remaining}s`." if remaining > 0
-                    else "> Token invalide ou expiré.")
+                    else _fail_desc())
             await msg.edit(embed=discord.Embed(
                 title="❌  Token refusé ou limite Discord", description=desc, color=C["error"]))
             return
@@ -1651,7 +1676,7 @@ async def _run_combo_sweep(ctx, length: int, mode: str,
     if not found and checked == 0:
         remaining = max(0, int(RATE["until"] - time.time()))
         desc = (f"> Rate limit — réessaie dans ~`{remaining}s`." if remaining > 0
-                else "> Token invalide ou expiré.")
+                else _fail_desc())
         await msg.edit(embed=discord.Embed(
             title="❌  Token refusé ou limite Discord", description=desc, color=C["error"]))
         return
@@ -1866,7 +1891,7 @@ async def cmd_4c(ctx, limit: int = MAX_RESULTS):
     if not found and checked == 0:
         remaining = max(0, int(RATE["until"] - time.time()))
         desc = (f"> Rate limit — réessaie dans ~`{remaining}s`." if remaining > 0
-                else "> Token invalide ou expiré.")
+                else _fail_desc())
         await msg.edit(embed=discord.Embed(title="❌  Token refusé ou limite Discord",
                                            description=desc, color=C["error"]))
         return
@@ -1888,7 +1913,7 @@ async def cmd_4cletters(ctx, limit: int = MAX_RESULTS):
     if not found and checked == 0:
         remaining = max(0, int(RATE["until"] - time.time()))
         desc = (f"> Rate limit — réessaie dans ~`{remaining}s`." if remaining > 0
-                else "> Token invalide ou expiré.")
+                else _fail_desc())
         await msg.edit(embed=discord.Embed(title="❌  Token refusé ou limite Discord",
                                            description=desc, color=C["error"]))
         return
@@ -1910,7 +1935,7 @@ async def cmd_4cdigits(ctx, limit: int = MAX_RESULTS):
     if not found and checked == 0:
         remaining = max(0, int(RATE["until"] - time.time()))
         desc = (f"> Rate limit — réessaie dans ~`{remaining}s`." if remaining > 0
-                else "> Token invalide ou expiré.")
+                else _fail_desc())
         await msg.edit(embed=discord.Embed(title="❌  Token refusé ou limite Discord",
                                            description=desc, color=C["error"]))
         return
@@ -2016,7 +2041,7 @@ async def _run_sweep(ctx, length: int, arg=None):
     if not found and checked == 0:
         remaining = max(0, int(RATE["until"] - time.time()))
         desc = (f"> Rate limit — réessaie dans ~`{remaining}s`." if remaining > 0
-                else "> Token invalide ou expiré.")
+                else _fail_desc())
         await msg.edit(embed=discord.Embed(title="❌  Token refusé ou limite Discord",
                                            description=desc, color=C["error"]))
         return
@@ -2110,7 +2135,7 @@ async def _run_allsweep(ctx, arg=None):
     if not found and checked == 0:
         remaining = max(0, int(RATE["until"] - time.time()))
         desc = (f"> Rate limit — réessaie dans ~`{remaining}s`." if remaining > 0
-                else "> Token invalide ou expiré.")
+                else _fail_desc())
         await msg.edit(embed=discord.Embed(title="❌  Token refusé ou limite Discord",
                                            description=desc, color=C["error"]))
         return
@@ -4486,6 +4511,36 @@ async def _panel_on_ready():
 
 bot.add_listener(_panel_on_ready, "on_ready")
 HELP_CATEGORIES["admin"]["cmds"].append(("+panel", "Poste le panneau de recherche (bouton + modules)"))
+HELP_CATEGORIES["admin"]["cmds"].append(("+tokentest", "Teste USER_TOKEN et affiche la vraie erreur Discord"))
+
+
+@bot.command(name="tokentest")
+async def cmd_tokentest(ctx):
+    """Teste USER_TOKEN et affiche la vraie réponse de Discord (admin)."""
+    if not is_owner(ctx): return await _deny(ctx)
+    if not USER_TOKEN:
+        await ctx.send(embed=token_missing_embed()); return
+    lines = []
+    async with aiohttp.ClientSession() as session:
+        try:
+            async with session.get("https://discord.com/api/v9/users/@me", headers=get_user_headers(),
+                                   timeout=aiohttp.ClientTimeout(total=8)) as r:
+                if r.status == 200:
+                    d = await r.json()
+                    lines.append(f"> ✅ Token **valide** — compte : `{d.get('username')}`")
+                else:
+                    lines.append(f"> ❌ `/users/@me` → **{r.status}** (token invalide/expiré si 401)")
+        except Exception as ex:
+            lines.append(f"> ⚠️ `/users/@me` : erreur réseau `{ex}`")
+        r2 = await check_available(session, "zzqx" + str(random.randint(1000, 9999)))
+        st = LAST_POMELO.get("status")
+        lines.append(f"> Test pseudo (`pomelo-attempt`) → **{st}** · résultat : `{r2}`")
+        if r2 not in (True, False):
+            lines.append(_fail_desc())
+    e = discord.Embed(title="🔧  Test du token", description="\n".join(lines),
+                      color=C["check"] if r2 in (True, False) else C["error"])
+    e.set_footer(text="meanings · tokentest")
+    await ctx.send(embed=e)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
