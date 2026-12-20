@@ -5892,7 +5892,255 @@ BANNER_B64 = (
     "jcrk0YZB7Vw9a7tSBI6IExRgDMgfjXH7tck5ipUSQJNJkmfehGSAaAZ/CokZOz/9k="
 )
 
+# ═══════════════════════════════════════════════════════════════════════════════
+#  🔑 CLÉS D'ACCÈS — vendre l'accès payant (Discord + site) via des clés
+# ═══════════════════════════════════════════════════════════════════════════════
+ACCESS_KEYS_FILE = "access_keys.json"
 
+ACCESS_TIERS = {
+    "week":     {"label": "1 semaine",      "days": 7,    "role_env": "ROLE_WEEK_ID"},
+    "month":    {"label": "1 mois",         "days": 30,   "role_env": "ROLE_MONTH_ID"},
+    "monthpro": {"label": "1 mois ultra",   "days": 30,   "role_env": "ROLE_MONTHPRO_ID"},
+    "life":     {"label": "Lifetime",       "days": None, "role_env": "ROLE_LIFE_ID"},
+    "lifepro":  {"label": "Lifetime ultra", "days": None, "role_env": "ROLE_LIFEPRO_ID"},
+    "corp":     {"label": "Business",       "days": None, "role_env": "ROLE_CORP_ID"},
+}
+ACCESS_TIER_ALIASES = {
+    "7d": "week", "7jours": "week", "semaine": "week",
+    "1m": "month", "mois": "month", "30d": "month",
+    "monthultra": "monthpro", "pro": "monthpro",
+    "lifetime": "life", "vie": "life",
+    "lifetimeultra": "lifepro",
+    "business": "corp", "societe": "corp",
+}
+
+
+def resolve_access_tier(raw):
+    raw = (raw or "").strip().lower()
+    return raw if raw in ACCESS_TIERS else ACCESS_TIER_ALIASES.get(raw)
+
+
+def _access_role_id(tier):
+    try:
+        return int(os.environ.get(ACCESS_TIERS[tier]["role_env"], "0") or 0)
+    except (KeyError, ValueError):
+        return 0
+
+
+def load_access_keys():
+    if not os.path.exists(ACCESS_KEYS_FILE):
+        return {}
+    try:
+        import json as _json
+        with open(ACCESS_KEYS_FILE, encoding="utf-8") as f:
+            return _json.load(f)
+    except Exception as ex:
+        print(f"[WARN] access_keys illisible : {ex}", flush=True)
+        return {}
+
+
+def save_access_keys(data):
+    import json as _json
+    with open(ACCESS_KEYS_FILE, "w", encoding="utf-8") as f:
+        _json.dump(data, f, indent=2)
+
+
+def generate_access_key(tier):
+    chars = string.ascii_uppercase + string.digits
+    part = lambda: "".join(secrets.choice(chars) for _ in range(4))
+    return f"ST-{tier.upper()}-{part()}-{part()}-{part()}"
+
+
+def _access_expiry(tier):
+    from datetime import timedelta
+    days = ACCESS_TIERS[tier]["days"]
+    if days is None:
+        return None
+    return (datetime.utcnow() + timedelta(days=days)).isoformat() + "Z"
+
+
+def _access_is_expired(expires_at):
+    if not expires_at:
+        return False
+    try:
+        return datetime.utcnow() > datetime.fromisoformat(expires_at.rstrip("Z"))
+    except Exception:
+        return False
+
+
+@bot.command(name="genkey")
+async def cmd_genkey(ctx, tier: str = None, count: int = 1):
+    """Génère des clés d'accès (owner). Usage: +genkey <week|month|monthpro|life|lifepro|corp> [nombre]"""
+    if not is_owner(ctx): return await _deny(ctx)
+    t = resolve_access_tier(tier)
+    if not t:
+        await ctx.send(embed=make_embed("⚠️  Tier invalide",
+            f"> Tiers valides : `{'`, `'.join(ACCESS_TIERS)}`", C["warn"])); return
+    count = max(1, min(count, 20))
+    keys = load_access_keys()
+    new_keys = []
+    for _ in range(count):
+        k = generate_access_key(t)
+        keys[k] = {"tier": t, "used": False, "used_by": None, "used_via": None,
+                   "redeemed_at": None, "expires_at": None}
+        new_keys.append(k)
+    save_access_keys(keys)
+    lines = "\n".join(f"> `{k}`" for k in new_keys)
+    label = ACCESS_TIERS[t]["label"]
+    try:
+        await ctx.author.send(embed=discord.Embed(
+            title=f"🔑  {count} clé(s) — {label}", description=lines, color=C["lucky"]))
+        await ctx.send(embed=make_embed("✅  Clé(s) générée(s)",
+            f"> {count} clé(s) `{label}` envoyée(s) en MP.", C["check"]))
+    except discord.Forbidden:
+        await ctx.send(embed=discord.Embed(
+            title=f"🔑  {count} clé(s) — {label}",
+            description=lines + "\n\n⚠️ MP fermés, affichées ici.", color=C["lucky"]))
+
+
+@bot.command(name="accesskeys")
+async def cmd_accesskeys(ctx, tier: str = None):
+    """Statut des clés (owner). Usage: +accesskeys [tier]"""
+    if not is_owner(ctx): return await _deny(ctx)
+    keys = load_access_keys()
+    t = resolve_access_tier(tier) if tier else None
+    e = discord.Embed(title="🔑  Clés d'accès", color=C["info"])
+    for tr in ACCESS_TIERS:
+        if t and tr != t: continue
+        f = sum(1 for v in keys.values() if v["tier"] == tr and not v["used"])
+        u = sum(1 for v in keys.values() if v["tier"] == tr and v["used"])
+        e.add_field(name=ACCESS_TIERS[tr]["label"], value=f"libres: `{f}` · utilisées: `{u}`", inline=True)
+    await ctx.send(embed=e)
+
+
+@bot.command(name="revokekey")
+async def cmd_revokekey(ctx, key: str = None):
+    """Supprime une clé non utilisée (owner). Usage: +revokekey <clé>"""
+    if not is_owner(ctx): return await _deny(ctx)
+    if not key:
+        await ctx.send(embed=_usage("revokekey <clé>")); return
+    keys = load_access_keys()
+    key = key.strip().upper()
+    if key not in keys:
+        await ctx.send(embed=make_embed("⚠️  Introuvable", "", C["warn"])); return
+    if keys[key]["used"]:
+        await ctx.send(embed=make_embed("⚠️  Déjà utilisée", "", C["warn"])); return
+    del keys[key]
+    save_access_keys(keys)
+    await ctx.send(embed=make_embed("🗑️  Clé supprimée", f"> `{key}` retirée.", C["admin"]))
+
+
+@bot.command(name="activer", aliases=["activate"])
+async def cmd_redeem_access(ctx, key: str = None):
+    """Active une clé sur Discord (attribue le rôle). Usage: +activer <clé>"""
+    if not key:
+        await ctx.send(embed=_usage("activer <clé>")); return
+    keys = load_access_keys()
+    key = key.strip().upper()
+    entry = keys.get(key)
+    if not entry:
+        await ctx.send(embed=make_embed("❌  Clé invalide", "", C["error"])); return
+    if entry["used"]:
+        await ctx.send(embed=make_embed("❌  Déjà utilisée", "", C["error"])); return
+
+    tier = entry["tier"]
+    expires_at = _access_expiry(tier)
+    role_id = _access_role_id(tier)
+    role_given = False
+    if ctx.guild and role_id:
+        role = ctx.guild.get_role(role_id)
+        if role:
+            try:
+                await ctx.author.add_roles(role, reason=f"Clé d'accès {tier}")
+                role_given = True
+            except discord.Forbidden:
+                pass
+
+    entry.update({"used": True, "used_by": ctx.author.id, "used_via": "discord",
+                 "redeemed_at": datetime.utcnow().isoformat() + "Z", "expires_at": expires_at})
+    save_access_keys(keys)
+
+    label = ACCESS_TIERS[tier]["label"]
+    desc = f"> Accès **{label}** activé"
+    desc += (f"\n> Expire : <t:{int(datetime.fromisoformat(expires_at.rstrip('Z')).timestamp())}:D>"
+             if expires_at else "\n> Accès à vie — aucune expiration")
+    if not role_given and role_id:
+        desc += "\n⚠️ Rôle introuvable ou permission manquante — contacte un admin."
+    await ctx.send(embed=discord.Embed(title="🔓  Accès activé", description=desc, color=C["check"]))
+
+
+@bot.command(name="myaccess")
+async def cmd_myaccess(ctx):
+    """Affiche ton accès payant activé sur Discord."""
+    keys = load_access_keys()
+    mine = [v for v in keys.values() if v.get("used_by") == ctx.author.id and v.get("used_via") == "discord"]
+    if not mine:
+        await ctx.send(embed=make_embed("🔒  Aucun accès actif",
+            "> Active une clé avec `+activer <clé>`.", C["info"])); return
+    lines = []
+    for v in mine:
+        label = ACCESS_TIERS[v["tier"]]["label"]
+        if v["expires_at"] and _access_is_expired(v["expires_at"]):
+            lines.append(f"> ~~{label}~~ (expiré)")
+        elif v["expires_at"]:
+            lines.append(f"> **{label}** — expire <t:{int(datetime.fromisoformat(v['expires_at'].rstrip('Z')).timestamp())}:R>")
+        else:
+            lines.append(f"> **{label}** — accès à vie")
+    await ctx.send(embed=discord.Embed(title="🔑  Ton accès", description="\n".join(lines), color=C["profile"]))
+
+
+async def access_expiry_loop():
+    """Retire le rôle payant quand une clé Discord a expiré."""
+    await bot.wait_until_ready()
+    while not bot.is_closed():
+        await asyncio.sleep(3600)
+        try:
+            keys = load_access_keys()
+            changed = False
+            for v in keys.values():
+                if v.get("used_via") != "discord" or not v.get("expires_at"):
+                    continue
+                if v.get("role_removed") or not _access_is_expired(v["expires_at"]):
+                    continue
+                role_id = _access_role_id(v["tier"])
+                if not role_id:
+                    continue
+                for guild in bot.guilds:
+                    member = guild.get_member(v["used_by"])
+                    role = guild.get_role(role_id)
+                    if member and role and role in member.roles:
+                        try:
+                            await member.remove_roles(role, reason="Accès payant expiré")
+                        except Exception:
+                            pass
+                v["role_removed"] = True
+                changed = True
+            if changed:
+                save_access_keys(keys)
+        except Exception as ex:
+            print(f"[WARN] access_expiry_loop : {ex}", flush=True)
+
+
+async def _web_redeem(request):
+    """Active une clé depuis le site (pas de rôle Discord, juste le plan côté navigateur)."""
+    data, err = await _guard(request)
+    if err: return err
+    raw_key = (data.get("key") or "").strip().upper()
+    if not raw_key:
+        return _json(request, {"error": "key required"}, 400)
+    keys = load_access_keys()
+    entry = keys.get(raw_key)
+    if not entry:
+        return _json(request, {"error": "INVALID_KEY"}, 404)
+    if entry["used"]:
+        return _json(request, {"error": "ALREADY_USED"}, 409)
+    tier = entry["tier"]
+    expires_at = _access_expiry(tier)
+    entry.update({"used": True, "used_by": None, "used_via": "site",
+                 "redeemed_at": datetime.utcnow().isoformat() + "Z", "expires_at": expires_at})
+    save_access_keys(keys)
+    return _json(request, {"ok": True, "tier": tier, "label": ACCESS_TIERS[tier]["label"],
+                           "expires_at": expires_at})
 # ═══════════════════════════════════════════════════════════════════════════════
 #  🚀 LANCEMENT
 # ═══════════════════════════════════════════════════════════════════════════════
