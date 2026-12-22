@@ -292,7 +292,7 @@ THEMES = {
         "turbulence","convection","updraft","downdraft","windshear","microburst","derecho",
         "haboob","sirocco","mistral","tramontane","bora","foehn","chinook","scirocco","levante",
         "ponente","gregale","libeccio","ostro","tramontana","etesian","meltemi","shamal",
-        "harmattan","simoom","khamsin","haboob","dust","storm","sandstorm","blizzard","whiteout",
+        "harmattan","simoom","khamsin","haboob","storm","sandstorm","blizzard","whiteout",
     ],
     "viking": [
         "ragnar","bjorn","sigurd","freyr","gunnar","leif","eric","ivar","rollo","halfdan",
