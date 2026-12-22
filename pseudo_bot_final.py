@@ -4991,10 +4991,7 @@ class _PanelCtx:
 def _panel_embed():
     e = discord.Embed(
         title="SearchTag — Panel de recherche",
-        description=(f"```ansi\n"
-                     f"\u001b[1;35m╔══════════════════════════════╗\n"
-                     f"║      SEARCHTAG  PANEL        ║\n"
-                     f"╚══════════════════════════════╝\u001b[0m\n```"),
+        
         color=C["info"])
     e.add_field(name="🔔  Utilisation responsable",
                 value=("> Respectez les CGU de Discord et des plateformes interrogées.\n"
@@ -5015,19 +5012,10 @@ def _panel_embed():
     # ── Config active ──
     dict_mode = "✅ ON" if CONFIG.get("dict_only") else "❌ OFF"
     cfg_lines = (
-        f"┌─ Mode dictionnaire : {dict_mode}\n"
-        f"├─ Résultats max     : {CONFIG.get('max_results', MAX_RESULTS)}\n"
-        f"├─ Délai check       : {CONFIG.get('check_delay', CHECK_DELAY)}s\n"
-        f"└─ Parallèle         : {CONFIG.get('parallel', PARALLEL)}"
-    )
-    e.add_field(name="⚙️  Configuration", value=f"```\n{cfg_lines}\n```", inline=False)
-    # ── Outils + wordlists ──
-    e.add_field(name="📁  Outils & Dictionnaires",
-                value=(f"```\n"
+        
                        f"┌─ Modules : OSINT · Username · Vanity · Rare\n"
                        f"├─ 🇫🇷 {len(ALL_FR):>7,} mots FR\n"
                        f"├─ 🇬🇧 {len(ALL_EN):>7,} mots EN\n"
-                       f"└─ 🎨 {len(THEMES):>7} thèmes\n```"),
                 inline=False)
     e.timestamp = datetime.now(timezone.utc)
     e.set_footer(text=f"✦ {SITE_INVITE}")
