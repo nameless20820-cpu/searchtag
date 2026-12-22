@@ -18,8 +18,9 @@ import math
 import string
 import secrets
 import traceback
-from datetime import datetime
+from datetime import datetime, timezone
 from collections import defaultdict
+import io
 
 # ── Charsets de base (déplacés ici : utilisés dès la ligne ~1524) ──────────────
 _CHARS_ALPHA  = list("abcdefghijklmnopqrstuvwxyz")
@@ -124,7 +125,147 @@ C = {
     "egyptian":0xFFC107,"roman":0x9E9E9E,"spartan":0xF44336,
     "gem":0xE91E63,"metal":0x78909C,"color":0xFF9800,
     "admin":0xFF0000,"profile":0x9C27B0,
+    "success":0x00D166,"premium":0xF47FFF,"rare":0xFFD700,
+    "scanning":0x5865F2,"cooldown":0xFFA500,
 }
+
+# ══════════════════════════════════════════════════════════════════════════════
+#  🎨 UI ENHANCEMENT SYSTEM — visual upgrades for all embeds
+# ══════════════════════════════════════════════════════════════════════════════
+
+# ── Progress bar generator ────────────────────────────────────────────────────
+def progress_bar(current, total, length=10, filled="█", empty="░"):
+    """Generates a text-based progress bar: █████░░░░░ 50%"""
+    if total <= 0:
+        return f"{'░' * length} 0%"
+    pct = min(current / total, 1.0)
+    filled_len = int(length * pct)
+    bar = filled * filled_len + empty * (length - filled_len)
+    return f"{bar} {int(pct * 100)}%"
+
+def gradient_bar(current, total, length=12):
+    """Gradient progress bar using colored block chars."""
+    if total <= 0:
+        return "▱" * length
+    pct = min(current / total, 1.0)
+    filled_len = int(length * pct)
+    return "▰" * filled_len + "▱" * (length - filled_len)
+
+# ── Sparkline generator ──────────────────────────────────────────────────────
+def sparkline(values, length=8):
+    """Mini chart using Unicode block elements: ▁▂▃▄▅▆▇█"""
+    if not values:
+        return "▁" * length
+    chars = "▁▂▃▄▅▆▇█"
+    mn, mx = min(values), max(values)
+    rng = mx - mn if mx != mn else 1
+    return "".join(chars[min(int((v - mn) / rng * 7), 7)] for v in values[-length:])
+
+# ── Visual separators ────────────────────────────────────────────────────────
+SEPARATOR = "─" * 28
+SEPARATOR_DOTS = "⋯" * 14
+SEPARATOR_FANCY = "✦ ─────────────── ✦"
+DIVIDER_LINE = "▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬"
+
+# ── Status indicators ────────────────────────────────────────────────────────
+def status_dot(state):
+    """Returns colored status dot: online/warning/error/offline."""
+    return {"online": "🟢", "warning": "🟡", "error": "🔴", "offline": "⚫",
+            "scanning": "🔵", "cooldown": "🟠"}.get(state, "⚪")
+
+def trend_arrow(current, previous):
+    """Returns trend indicator: ↗ ↘ →"""
+    if current > previous: return "📈"
+    if current < previous: return "📉"
+    return "➡️"
+
+# ── Number formatting ────────────────────────────────────────────────────────
+def fmt_number(n):
+    """Format large numbers: 1.2K, 3.4M etc."""
+    if n >= 1_000_000: return f"{n / 1_000_000:.1f}M"
+    if n >= 1_000: return f"{n / 1_000:.1f}K"
+    return str(n)
+
+def fmt_duration(seconds):
+    """Format duration nicely: 2h 34m 12s"""
+    h, r = divmod(int(seconds), 3600)
+    m, s = divmod(r, 60)
+    if h > 0: return f"{h}h {m:02d}m {s:02d}s"
+    if m > 0: return f"{m}m {s:02d}s"
+    return f"{s}s"
+
+# ── Rarity badge ─────────────────────────────────────────────────────────────
+def rarity_badge(length):
+    """Returns rarity badge based on username length."""
+    badges = {
+        2: "💎 MYTHIQUE", 3: "🔴 Extrêmement rare", 4: "🟠 Très rare",
+        5: "🟡 Rare", 6: "🟢 Peu commun", 7: "🔵 Commun",
+    }
+    return badges.get(length, "⚪ Standard")
+
+def og_score_visual(score):
+    """Returns visual OG score with stars."""
+    if score >= 90: return f"⭐⭐⭐⭐⭐ `{score}/100`"
+    if score >= 70: return f"⭐⭐⭐⭐ `{score}/100`"
+    if score >= 50: return f"⭐⭐⭐ `{score}/100`"
+    if score >= 30: return f"⭐⭐ `{score}/100`"
+    return f"⭐ `{score}/100`"
+
+# ── Animated-feel text effects ───────────────────────────────────────────────
+def typing_dots(label="Chargement"):
+    return f"```\n{label}  ● ● ●\n```"
+
+def scan_header(label, icon="🔍"):
+    """Fancy scan header block."""
+    return (f"```ansi\n"
+            f"\u001b[1;35m{'═' * 32}\n"
+            f"  {icon}  {label.upper()}\n"
+            f"{'═' * 32}\u001b[0m\n```")
+
+def result_box(text, style="diff"):
+    """Wraps text in a styled code block."""
+    return f"```{style}\n{text}\n```"
+
+# ── Enhanced embed builder ───────────────────────────────────────────────────
+def styled_embed(title="", desc="", color=C["dark"], footer="meanings",
+                 timestamp=True, author_icon=None, thumbnail=None):
+    """Enhanced embed with timestamp and optional icons."""
+    e = discord.Embed(title=title, description=desc, color=color)
+    if timestamp:
+        e.timestamp = datetime.now(timezone.utc)
+    e.set_footer(text=f"✦ {footer}", icon_url="https://cdn.discordapp.com/embed/avatars/0.png")
+    if thumbnail:
+        e.set_thumbnail(url=thumbnail)
+    return e
+
+# ── Table formatter for embeds ───────────────────────────────────────────────
+def embed_table(headers, rows, align="left"):
+    """Creates a monospace table for embeds."""
+    if not rows:
+        return "```\nAucune donnée\n```"
+    widths = [len(h) for h in headers]
+    for row in rows:
+        for i, cell in enumerate(row):
+            if i < len(widths):
+                widths[i] = max(widths[i], len(str(cell)))
+    hdr = " │ ".join(h.ljust(w) for h, w in zip(headers, widths))
+    sep = "─┼─".join("─" * w for w in widths)
+    body = "\n".join(" │ ".join(str(c).ljust(w) for c, w in zip(row, widths)) for row in rows[:15])
+    return f"```\n{hdr}\n{sep}\n{body}\n```"
+
+# ── Rank medal ───────────────────────────────────────────────────────────────
+def rank_medal(rank):
+    """Returns medal emoji for rank."""
+    return {1: "🥇", 2: "🥈", 3: "🥉"}.get(rank, f"`#{rank}`")
+
+# ── Availability display ────────────────────────────────────────────────────
+def avail_display(pseudo, available, is_vanity=False):
+    """Rich display for a username check result."""
+    pfx = "discord.gg/" if is_vanity else ""
+    if available:
+        return f"✅ `{pfx}{pseudo}` — **DISPONIBLE** {rarity_badge(len(pseudo))}"
+    return f"❌ `{pfx}{pseudo}` — Pris"
+
 
 # ── THÈMES ────────────────────────────────────────────────────────────────────
 THEMES = {
@@ -1270,7 +1411,8 @@ def make_embed(title="", desc="", color=C["dark"], footer="meanings", descriptio
     if description is not None:
         desc = description
     e = discord.Embed(title=title, description=desc, color=color)
-    e.set_footer(text=f"meanings · {footer}")
+    e.timestamp = datetime.now(timezone.utc)
+    e.set_footer(text=f"✦ meanings · {footer}")
     return e
 
 
@@ -1278,12 +1420,31 @@ def result_embed(found, scanned, flag, label, color, is_vanity=False):
     fmt = "discord.gg/{}" if is_vanity else "{}"
     kind = "vanity" if is_vanity else "pseudo"
     if not found:
-        return make_embed(f"{flag}  Aucun {kind}", "> Tous pris. Relance.", C["error"], f"{scanned} scannés")
-    lines = "\n".join(f"> `{fmt.format(p)}`" for p in found)
+        e = discord.Embed(
+            title=f"{flag}  Aucun {kind} disponible",
+            description=f"> Tous pris sur `{scanned}` vérifiés. Relance pour de nouveaux candidats.\n\n"
+                        f"{SEPARATOR_DOTS}\n"
+                        f"💡 *Essaie `+turbo`, `+deep` ou un thème différent.*",
+            color=C["error"])
+        e.timestamp = datetime.now(timezone.utc)
+        e.set_footer(text=f"✦ meanings · {scanned} scannés")
+        return e
+    # Build rich result lines with rarity badges
+    lines = []
+    for p in found:
+        badge = rarity_badge(len(p))
+        lines.append(f"> ✅ `{fmt.format(p)}` — {badge}")
+    desc = "\n".join(lines)
+    # Stats bar
+    rate = f"{len(found)/max(scanned,1)*100:.0f}" if scanned > 0 else "0"
+    stats_line = (f"\n{SEPARATOR_DOTS}\n"
+                  f"📊 `{scanned}` scannés · `{rate}%` de réussite · "
+                  f"`{len(ALL_FR):,}` FR · `{len(ALL_EN):,}` EN")
     e = discord.Embed(
-        title=f"{flag}  {len(found)} {kind}{'s' if len(found) > 1 else ''} dispo{'s' if len(found) > 1 else ''}",
-        description=lines, color=color)
-    e.set_footer(text=f"meanings · {scanned} scannés · {len(ALL_FR):,} FR · {len(ALL_EN):,} EN")
+        title=f"{flag}  {len(found)} {kind}{'s' if len(found) > 1 else ''} disponible{'s' if len(found) > 1 else ''} !",
+        description=desc + stats_line, color=color)
+    e.timestamp = datetime.now(timezone.utc)
+    e.set_footer(text=f"✦ meanings · scan {label}")
     return e
 
 
@@ -1368,11 +1529,15 @@ async def _scan_engine(candidates, max_results, msg, flag, label, color,
                         "pseudo": target, "ts": time.time(), "available": True, "vanity": is_vanity})
                 if len(found) % 3 == 0 or len(found) == 1:
                     fmt = "discord.gg/{}" if is_vanity else "{}"
-                    lines = "\n".join(f"> `{fmt.format(p)}`" for p in found)
+                    lines = "\n".join(f"> ✅ `{fmt.format(p)}` — {rarity_badge(len(p))}" for p in found)
+                    pbar = gradient_bar(checked, len(candidates), 16)
                     e = discord.Embed(
-                        title=f"{flag}  {len(found)} trouvé{'s' if len(found) > 1 else ''} · {checked} vérifiés",
-                        description=lines, color=color)
-                    e.set_footer(text=f"meanings · scan {label} en cours...")
+                        title=f"{flag}  {len(found)} trouvé{'s' if len(found) > 1 else ''} · scan en cours",
+                        description=(f"{lines}\n\n"
+                                     f"```\n{pbar}  {checked}/{len(candidates)}\n```"),
+                        color=color)
+                    e.timestamp = datetime.now(timezone.utc)
+                    e.set_footer(text=f"✦ meanings · scan {label}")
                     try: await msg.edit(embed=e)
                     except Exception: pass
 
@@ -1398,7 +1563,9 @@ async def run_scan(ctx, word_list, label, color, flag,
     limit = max(1, min(limit, 30))
     n = min(max(limit * 6, 30), 200)
     STATS["scans"] += 1
-    msg = await ctx.send(embed=make_embed(description=f"```\n⏳  Génération — {label}...\n```", footer="scan en cours"))
+    msg = await ctx.send(embed=make_embed(
+        description=scan_header(label) + f"\n> ⏳ Génération de `{n}` candidats...\n> {gradient_bar(0, n, 16)}",
+        footer="scan en cours"))
     try:
         candidates = await build_pool_async(word_list, n, min_len, max_len, aesthetic, leet, False, underscore)
     except Exception as ex:
@@ -2285,18 +2452,25 @@ async def cmd_allreset(ctx):
 @bot.command(name="sweepstatus", aliases=["4cstatus", "5cstatus", "6cstatus"])
 async def cmd_sweepstatus(ctx):
     """Progression des sweeps exhaustifs 4C / 5C / 6C."""
-    e = discord.Embed(title="🗺️  Sweeps — Statut", color=C["og"])
+    e = discord.Embed(
+        title="🗺️  Sweeps — Statut",
+        description=f"```ansi\n\u001b[1;36m{'═' * 28}\n   PROGRESSION SWEEPS\n{'═' * 28}\u001b[0m\n```",
+        color=C["og"])
     for n in SWEEP_LENGTHS:
         st = _SWEEP_STATE[n]
         pct = st["offset"] / st["total"] * 100
-        e.add_field(name=f"{n} caractères",
-                    value=f"`{st['offset']:,}` / `{st['total']:,}` ({pct:.4f}%)\nProchain : `{_sweep_word(st['offset'], n)}`",
+        bar = gradient_bar(st["offset"], st["total"], 12)
+        e.add_field(name=f"{'💎' if n <= 3 else '🔶' if n <= 4 else '🔷'}  {n} caractères",
+                    value=f"{bar}\n`{st['offset']:,}` / `{st['total']:,}` ({pct:.4f}%)\nProchain : `{_sweep_word(st['offset'], n)}`",
                     inline=False)
     off, tot = _ALL_STATE["offset"], _ALL_STATE["total"]
     ln, _, _ = _all_locate(off)
-    e.add_field(name="ALL (2 à 6 caractères)",
-                value=f"`{off:,}` / `{tot:,}` ({off / tot * 100:.5f}%)\nLongueur en cours : `{ln or '-'}`",
+    all_bar = gradient_bar(off, tot, 12)
+    e.add_field(name="🌐  ALL (2 à 6 caractères)",
+                value=f"{all_bar}\n`{off:,}` / `{tot:,}` ({off / tot * 100:.5f}%)\nLongueur en cours : `{ln or '-'}`",
                 inline=False)
+    e.timestamp = datetime.now(timezone.utc)
+    e.set_footer(text="✦ meanings · sweepstatus")
     await ctx.send(embed=e)
 
 
@@ -2615,14 +2789,28 @@ async def cmd_check(ctx, *, mot: str = None):
     async with aiohttp.ClientSession() as session:
         result = await check_available(session, mot)
     if result is True:
-        e = discord.Embed(title="✅  Disponible", description=f"> `{mot}` est libre !", color=C["check"])
+        e = discord.Embed(
+            title="✅  Disponible !",
+            description=(f"> `{mot}` est **libre** !\n\n"
+                         f"📏 Longueur : `{len(mot)}` caractères\n"
+                         f"🏷️ Rareté : {rarity_badge(len(mot))}\n\n"
+                         f"💡 *Utilise `+fav {mot}` pour le sauvegarder*"),
+            color=C["success"])
     elif result is False:
-        e = discord.Embed(title="❌  Pris", description=f"> `{mot}` est utilisé.", color=C["error"])
+        e = discord.Embed(
+            title="❌  Pris",
+            description=(f"> `{mot}` est déjà utilisé.\n\n"
+                         f"💡 *Essaie `+suggest {mot}` pour des alternatives*"),
+            color=C["error"])
     elif result == "RATE_LIMITED":
-        e = make_embed("⏳  Limite Discord", f"> Réessaie dans ~`{int(max(0, RATE['until'] - time.time()))}s`.", C["warn"])
+        remaining = int(max(0, RATE['until'] - time.time()))
+        bar = gradient_bar(max(0, 60 - remaining), 60, 12)
+        e = make_embed("⏳  Limite Discord",
+            f"> Réessaie dans ~`{remaining}s`.\n```\n{bar}\n```", C["cooldown"])
     else:
-        e = make_embed("⚠️  Erreur", "> Réessaie.", C["warn"])
-    e.set_footer(text=f"meanings · check · {mot}")
+        e = make_embed("⚠️  Erreur", "> Réessaie dans quelques secondes.", C["warn"])
+    e.timestamp = datetime.now(timezone.utc)
+    e.set_footer(text=f"✦ meanings · check · {mot}")
     await msg.edit(embed=e)
 
 
@@ -2642,12 +2830,22 @@ async def cmd_checkvanity(ctx, *, code: str = None):
     async with aiohttp.ClientSession() as session:
         result = await check_vanity(session, code)
     if result is True:
-        e = discord.Embed(title="✅  Vanity disponible", description=f"> `discord.gg/{code}` libre !", color=C["check"])
+        e = discord.Embed(
+            title="✅  Vanity disponible !",
+            description=(f"> `discord.gg/{code}` est **libre** !\n\n"
+                         f"📏 Longueur : `{len(code)}` caractères\n"
+                         f"🏷️ Rareté : {rarity_badge(len(code))}\n\n"
+                         f"💡 *Utilise `+fav {code}` pour le sauvegarder*"),
+            color=C["success"])
     elif result is False:
-        e = discord.Embed(title="❌  Vanity pris", description=f"> `discord.gg/{code}` utilisé.", color=C["error"])
+        e = discord.Embed(
+            title="❌  Vanity pris",
+            description=f"> `discord.gg/{code}` est déjà utilisé.\n\n💡 *Essaie `+vanityfr` ou `+vanityen`*",
+            color=C["error"])
     else:
-        e = make_embed("⚠️  Erreur", "> Réessaie.", C["warn"])
-    e.set_footer(text=f"meanings · checkvanity · {code}")
+        e = make_embed("⚠️  Erreur", "> Réessaie dans quelques secondes.", C["warn"])
+    e.timestamp = datetime.now(timezone.utc)
+    e.set_footer(text=f"✦ meanings · vanity · {code}")
     await msg.edit(embed=e)
 
 
@@ -2660,16 +2858,21 @@ async def cmd_checkall(ctx, *, mot: str = None):
     if not mot:
         await ctx.send(embed=_usage("checkall <mot>")); return
     mot = mot.lower().strip()
-    msg = await ctx.send(embed=make_embed(description=f"```\n🔎  Check pseudo + vanity {mot}...\n```", footer="checkall"))
+    msg = await ctx.send(embed=make_embed(description=scan_header(f"Check complet : {mot}", "🔍"), footer="checkall"))
     async with aiohttp.ClientSession() as session:
         r_pseudo = await check_available(session, mot) if (is_valid(mot) and USER_TOKEN) else None
         await asyncio.sleep(0.3)
         r_vanity = await check_vanity(session, mot) if is_valid_vanity(mot) else None
-    lbl = lambda r: "✅ libre" if r is True else "❌ pris" if r is False else "⚠️ indisponible"
-    e = discord.Embed(title=f"🔍  Check all — `{mot}`", color=C["info"])
-    e.add_field(name="👤  Pseudo Discord", value=f"> {lbl(r_pseudo)}", inline=True)
-    e.add_field(name="🔗  discord.gg/" + mot, value=f"> {lbl(r_vanity)}", inline=True)
-    e.set_footer(text="meanings · checkall")
+    lbl = lambda r: "```diff\n+ LIBRE\n```" if r is True else "```diff\n- PRIS\n```" if r is False else "```\n⚠️ N/A\n```"
+    badge = rarity_badge(len(mot))
+    e = discord.Embed(
+        title=f"🔍  Check all — `{mot}`",
+        description=f"> {badge} · `{len(mot)}` caractères",
+        color=C["check"] if r_pseudo is True or r_vanity is True else C["warn"])
+    e.add_field(name="👤  Pseudo Discord", value=lbl(r_pseudo), inline=True)
+    e.add_field(name="🔗  discord.gg/" + mot, value=lbl(r_vanity), inline=True)
+    e.timestamp = datetime.now(timezone.utc)
+    e.set_footer(text="✦ meanings · checkall")
     await msg.edit(embed=e)
 
 
@@ -2713,14 +2916,20 @@ async def cmd_checkstats(ctx, *, mot: str = None):
     if has_under: style.append("contient underscore")
     if length <= 4: style.append("OG")
     if vowels == 0: style.append("sans voyelles")
-    e = discord.Embed(title=f"📊  Analyse de `{mot}`", color=C["info"])
-    e.add_field(name="📏  Longueur", value=f"`{length} chars`", inline=True)
-    e.add_field(name="⭐  Score OG", value=f"`{score}/100`", inline=True)
-    e.add_field(name="💎  Rareté", value=f"`{rarity}`", inline=True)
-    e.add_field(name="🔤  Voyelles", value=f"`{vowels}`", inline=True)
-    e.add_field(name="🔡  Consonnes", value=f"`{consonants}`", inline=True)
+    badge = rarity_badge(length)
+    score_visual = og_score_visual(score)
+    e = discord.Embed(
+        title=f"📊  Analyse de `{mot}`",
+        description=f"```ansi\n\u001b[1;36m{'═' * 28}\n   ANALYSE PSEUDO\n{'═' * 28}\u001b[0m\n```",
+        color=C["info"])
+    e.add_field(name="📏  Longueur", value=f"```\n{length} chars\n```", inline=True)
+    e.add_field(name="⭐  Score OG", value=f"```\n{score}/100\n```", inline=True)
+    e.add_field(name="💎  Rareté", value=f"{badge}", inline=True)
+    e.add_field(name="📊  Score visuel", value=score_visual, inline=False)
+    e.add_field(name="🔤  Voyelles / Consonnes", value=f"`{vowels}` voyelles · `{consonants}` consonnes", inline=True)
     e.add_field(name="🎨  Style", value="\n".join(f"> {s}" for s in style) or "> standard", inline=False)
-    e.set_footer(text="meanings · checkstats — utilisez +check pour vérifier la dispo")
+    e.timestamp = datetime.now(timezone.utc)
+    e.set_footer(text="✦ meanings · checkstats")
     await ctx.send(embed=e)
 
 
@@ -2730,15 +2939,21 @@ async def cmd_checkscore(ctx, *, mot: str = None):
 
 
 async def _check_many(ctx, items, check_fn, fmt, title, footer):
-    msg = await ctx.send(embed=make_embed(description=f"```\n🔎  Check {len(items)} entrées...\n```", footer=footer))
+    msg = await ctx.send(embed=make_embed(description=scan_header(f"Check {len(items)} entrées", "🔎"), footer=footer))
     results = {}
     async with aiohttp.ClientSession() as session:
-        for w in items:
+        for i, w in enumerate(items, 1):
             results[w] = await check_fn(session, w)
+            if len(items) > 3 and i % 3 == 0:
+                bar = gradient_bar(i, len(items), 10)
+                await msg.edit(embed=make_embed(description=f"{bar}\n`{i}/{len(items)}`", footer=footer))
             await asyncio.sleep(CHECK_DELAY)
-    lines = [f"> {_status(r)} `{fmt.format(w)}`" for w, r in results.items()]
-    e = discord.Embed(title=title, description="\n".join(lines), color=C["info"])
-    e.set_footer(text=f"meanings · {footer}")
+    free = sum(1 for r in results.values() if r is True)
+    lines = [f"> {_status(r)} {rarity_badge(len(w))} `{fmt.format(w)}`" for w, r in results.items()]
+    e = discord.Embed(title=title, description="\n".join(lines), color=C["check"] if free > 0 else C["info"])
+    e.add_field(name=SEPARATOR_FANCY, value=f"✅ `{free}` libres · ❌ `{len(items) - free}` pris", inline=False)
+    e.timestamp = datetime.now(timezone.utc)
+    e.set_footer(text=f"✦ meanings · {footer}")
     await msg.edit(embed=e)
 
 
@@ -2991,16 +3206,20 @@ async def cmd_watchlist(ctx):
     for key, watchers in WATCHLIST.items():
         if any(w["user_id"] == ctx.author.id for w in watchers):
             paused = key in WATCH_PAUSED
+            dot = status_dot("idle") if paused else status_dot("online")
             icon = "⏸️" if paused else ("🎯" if key.startswith("snipe:") else ("🔗" if key.startswith("vanity:") else "👤"))
-            if key.startswith("vanity:"): mine.append(f"> {icon}  `discord.gg/{key[7:]}`")
-            elif key.startswith("snipe:"): mine.append(f"> {icon}  `{key[6:]}` (snipe 30min)")
-            else: mine.append(f"> {icon}  `{key}`")
+            if key.startswith("vanity:"): mine.append(f"> {dot} {icon}  `discord.gg/{key[7:]}`")
+            elif key.startswith("snipe:"): mine.append(f"> {dot} {icon}  `{key[6:]}` *(snipe 30min)*")
+            else: mine.append(f"> {dot} {icon}  `{key}`")
     if not mine:
-        e = make_embed("📋  Watchlist vide", "> `+watch <pseudo>` pour ajouter.", C["info"])
+        e = make_embed("📋  Watchlist vide",
+            "> Aucune surveillance active\n> `+watch <pseudo>` pour commencer", C["info"])
     else:
-        e = discord.Embed(title=f"📋  Watchlist — {len(mine)} entrée{'s' if len(mine) > 1 else ''}",
+        e = discord.Embed(
+            title=f"📋  Watchlist — {len(mine)} entrée{'s' if len(mine) > 1 else ''}",
             description="\n".join(mine), color=C["watch"])
-        e.set_footer(text="meanings · +unwatch pour supprimer · +recheck pour vérifier maintenant")
+        e.timestamp = datetime.now(timezone.utc)
+        e.set_footer(text="✦ meanings · +unwatch / +recheck")
     await ctx.send(embed=e)
 
 
@@ -3028,14 +3247,21 @@ async def cmd_watchresume(ctx, *, mot: str = None):
 async def cmd_watchstatus(ctx):
     mine = [k for k, ws in WATCHLIST.items() if any(w["user_id"] == ctx.author.id for w in ws)]
     if not mine:
-        await ctx.send(embed=make_embed("👀  Watchlist vide", "", C["info"])); return
+        await ctx.send(embed=make_embed("👀  Watchlist vide", "> Rien à surveiller pour le moment", C["info"])); return
     lines = []
+    active = 0
     for key in mine:
-        status = "⏸️ en pause" if key in WATCH_PAUSED else "✅ actif"
+        paused = key in WATCH_PAUSED
+        dot = status_dot("idle") if paused else status_dot("online")
+        label = "en pause" if paused else "actif"
         interval = "30min" if key.startswith("snipe:") else "6h"
-        lines.append(f"> {status} `{_target_of(key)}` — check toutes les {interval}")
-    e = discord.Embed(title="👀  Statut watchlist", description="\n".join(lines), color=C["watch"])
-    e.set_footer(text="meanings · watchstatus")
+        if not paused: active += 1
+        lines.append(f"> {dot} `{_target_of(key)}` — {label} · ⏱️ {interval}")
+    e = discord.Embed(
+        title=f"👀  Watchlist — {active}/{len(mine)} actifs",
+        description="\n".join(lines), color=C["watch"])
+    e.timestamp = datetime.now(timezone.utc)
+    e.set_footer(text="✦ meanings · watchstatus")
     await ctx.send(embed=e)
 
 
@@ -3043,10 +3269,11 @@ async def cmd_watchstatus(ctx):
 async def cmd_watchcount(ctx):
     mine = sum(1 for ws in WATCHLIST.values() for w in ws if w["user_id"] == ctx.author.id)
     total = sum(len(ws) for ws in WATCHLIST.values())
-    e = discord.Embed(title="👀  Compteur watchlist", color=C["info"])
-    e.add_field(name="Tes surveillances", value=f"`{mine}`", inline=True)
-    e.add_field(name="Total bot", value=f"`{total}`", inline=True)
-    e.set_footer(text="meanings · watchcount")
+    e = discord.Embed(title="👀  Compteur watchlist", color=C["watch"])
+    e.add_field(name="📌  Tes surveillances", value=f"```\n{mine}\n```", inline=True)
+    e.add_field(name="🌐  Total bot", value=f"```\n{total}\n```", inline=True)
+    e.timestamp = datetime.now(timezone.utc)
+    e.set_footer(text="✦ meanings · watchcount")
     await ctx.send(embed=e)
 
 
@@ -3054,9 +3281,13 @@ async def cmd_watchcount(ctx):
 async def cmd_watchexport(ctx):
     mine = [_target_of(k) for k, ws in WATCHLIST.items() if any(w["user_id"] == ctx.author.id for w in ws)]
     if not mine:
-        await ctx.send(embed=make_embed("📋  Watchlist vide", "", C["info"])); return
-    e = discord.Embed(title="📤  Export watchlist", description="```\n" + "\n".join(mine) + "\n```", color=C["info"])
-    e.set_footer(text="meanings · watchexport")
+        await ctx.send(embed=make_embed("📋  Watchlist vide", "> Rien à exporter", C["info"])); return
+    e = discord.Embed(
+        title=f"📤  Export watchlist — {len(mine)}",
+        description="```\n" + "\n".join(mine) + "\n```\n> Copie la liste ci-dessus",
+        color=C["watch"])
+    e.timestamp = datetime.now(timezone.utc)
+    e.set_footer(text="✦ meanings · watchexport")
     await ctx.send(embed=e)
 
 
@@ -3128,17 +3359,23 @@ async def cmd_unfav(ctx, *, mot: str = None):
 async def cmd_favlist(ctx):
     favs = FAVORITES[ctx.author.id]
     if not favs:
-        await ctx.send(embed=make_embed("⭐  Vide", "> +fav <pseudo> pour ajouter.", C["info"])); return
+        await ctx.send(embed=make_embed("⭐  Favoris vide",
+            "> Aucun favori sauvegardé\n> `+fav <pseudo>` pour ajouter", C["info"])); return
     lines = []
-    for p in favs:
+    for i, p in enumerate(favs, 1):
         tag = FAV_TAGS[ctx.author.id].get(p, "")
         note = FAV_NOTES[ctx.author.id].get(p, "")
-        line = f"> `{p}`"
+        badge = rarity_badge(len(p))
+        line = f"> `{i}.` {badge} `{p}`"
         if tag: line += f"  🏷️ {tag}"
         if note: line += f"  — _{note}_"
         lines.append(line)
-    e = discord.Embed(title=f"⭐  Favoris — {len(favs)}", description="\n".join(lines), color=C["lucky"])
-    e.set_footer(text="meanings · +checkfavs pour vérifier la dispo")
+    e = discord.Embed(
+        title=f"⭐  Favoris — {len(favs)}/{20}",
+        description="\n".join(lines),
+        color=C["lucky"])
+    e.timestamp = datetime.now(timezone.utc)
+    e.set_footer(text="✦ meanings · +checkfavs pour vérifier")
     await ctx.send(embed=e)
 
 
@@ -3191,9 +3428,13 @@ async def cmd_favfilter(ctx, *, tag: str = None):
 async def cmd_favexport(ctx):
     favs = FAVORITES[ctx.author.id]
     if not favs:
-        await ctx.send(embed=make_embed("⭐  Vide", "", C["info"])); return
-    e = discord.Embed(title=f"📤  Export favoris — {len(favs)}", description="```\n" + "\n".join(favs) + "\n```", color=C["lucky"])
-    e.set_footer(text="meanings · favexport")
+        await ctx.send(embed=make_embed("⭐  Vide", "> Rien à exporter", C["info"])); return
+    e = discord.Embed(
+        title=f"📤  Export favoris — {len(favs)}",
+        description="```\n" + "\n".join(favs) + "\n```\n> Copie la liste ci-dessus",
+        color=C["lucky"])
+    e.timestamp = datetime.now(timezone.utc)
+    e.set_footer(text="✦ meanings · favexport")
     await ctx.send(embed=e)
 
 
@@ -3226,15 +3467,31 @@ async def cmd_mystats(ctx):
     hist = HISTORY[ctx.author.id]
     found = sum(1 for h in hist if h["available"])
     vanity_found = sum(1 for h in hist if h["available"] and h.get("vanity"))
-    e = discord.Embed(title=f"📊  Mes stats — {ctx.author.display_name}", color=C["profile"])
+    pseudo_found = found - vanity_found
+    best = None
+    for h in hist:
+        if h["available"] and (best is None or len(h["pseudo"]) < len(best)):
+            best = h["pseudo"]
+    rank = _my_rank(ctx.author.id)
+    rank_display = rank_medal(rank) if rank else "`—`"
+
+    e = discord.Embed(
+        title=f"📊  Stats — {ctx.author.display_name}",
+        description=f"```ansi\n\u001b[1;33m{'─' * 28}\n  RÉSUMÉ D'ACTIVITÉ\n{'─' * 28}\u001b[0m\n```",
+        color=C["profile"])
     e.set_thumbnail(url=ctx.author.display_avatar.url)
-    e.add_field(name="✅  Trouvés total", value=f"`{found}`", inline=True)
-    e.add_field(name="👤  Pseudos", value=f"`{found - vanity_found}`", inline=True)
-    e.add_field(name="🔗  Vanity", value=f"`{vanity_found}`", inline=True)
-    e.add_field(name="🏆  Rang", value=f"`#{_my_rank(ctx.author.id) or '?'}`", inline=True)
+    e.add_field(name="✅  Trouvés", value=f"```diff\n+ {found}\n```", inline=True)
+    e.add_field(name="👤  Pseudos", value=f"```\n{pseudo_found}\n```", inline=True)
+    e.add_field(name="🔗  Vanity", value=f"```\n{vanity_found}\n```", inline=True)
+    e.add_field(name="🏆  Rang", value=rank_display, inline=True)
     e.add_field(name="⭐  Favoris", value=f"`{len(FAVORITES[ctx.author.id])}`", inline=True)
     e.add_field(name="👀  Watchlist", value=f"`{_my_watch(ctx.author.id)}`", inline=True)
-    e.set_footer(text="meanings · mystats")
+    if best:
+        e.add_field(name=SEPARATOR_FANCY,
+            value=f"🏅 Meilleur trouvé : `{best}` — {rarity_badge(len(best))}",
+            inline=False)
+    e.timestamp = datetime.now(timezone.utc)
+    e.set_footer(text="✦ meanings · mystats")
     await ctx.send(embed=e)
 
 
@@ -3246,16 +3503,27 @@ async def cmd_myprofile(ctx):
     best = None
     for h in hist:
         if h["available"] and (best is None or len(h["pseudo"]) < len(best)): best = h["pseudo"]
-    e = discord.Embed(title=f"👤  Profil — {ctx.author.display_name}", color=C["profile"])
+    rank = _my_rank(ctx.author.id)
+    # Compute activity level
+    recent = sum(1 for h in hist if time.time() - h.get("ts", 0) < 86400)
+    activity = "🔥 Très actif" if recent > 20 else "⚡ Actif" if recent > 5 else "💤 Calme"
+
+    e = discord.Embed(
+        title=f"👤  Profil — {ctx.author.display_name}",
+        description=f"> {activity} · Membre depuis la session\n{SEPARATOR_DOTS}",
+        color=C["profile"])
     e.set_thumbnail(url=ctx.author.display_avatar.url)
-    e.add_field(name="✅  Total trouvés", value=f"`{found}`", inline=True)
-    e.add_field(name="🏆  Rang", value=f"`#{_my_rank(ctx.author.id) or '?'}`", inline=True)
-    e.add_field(name="⭐  Favoris", value=f"`{len(favs)}`", inline=True)
+    e.add_field(name="✅  Trouvés", value=f"```diff\n+ {found}\n```", inline=True)
+    e.add_field(name="🏆  Rang", value=rank_medal(rank) if rank else "`—`", inline=True)
+    e.add_field(name="⭐  Favoris", value=f"```\n{len(favs)}\n```", inline=True)
     e.add_field(name="👀  Watchlist", value=f"`{_my_watch(ctx.author.id)}`", inline=True)
-    e.add_field(name="🏅  Meilleur pseudo", value=f"`{best}`" if best else "`—`", inline=True)
+    e.add_field(name="🏅  Meilleur", value=f"`{best}` {rarity_badge(len(best))}" if best else "`—`", inline=True)
+    e.add_field(name="📊  Aujourd'hui", value=f"`{recent}` actions", inline=True)
     if favs:
-        e.add_field(name="⭐  Derniers favoris", value="\n".join(f"> `{p}`" for p in favs[-3:]), inline=False)
-    e.set_footer(text="meanings · myprofile")
+        fav_lines = "\n".join(f"> ⭐ `{p}`" for p in favs[-5:])
+        e.add_field(name=f"{SEPARATOR_FANCY}\n⭐  Derniers favoris", value=fav_lines, inline=False)
+    e.timestamp = datetime.now(timezone.utc)
+    e.set_footer(text="✦ meanings · profil")
     await ctx.send(embed=e)
 
 
@@ -3286,15 +3554,27 @@ async def cmd_myrank(ctx):
 async def cmd_history(ctx):
     hist = HISTORY[ctx.author.id][-20:]
     if not hist:
-        await ctx.send(embed=make_embed("📜  Historique vide", "Lance un scan.", C["info"])); return
+        await ctx.send(embed=make_embed("📜  Historique vide",
+            "> Lance un scan pour commencer à remplir ton historique.\n> Essaie `+meaningfr` ou `+meaningen` !",
+            C["info"])); return
     lines = []
+    available_count = sum(1 for h in hist if h["available"])
     for h in reversed(hist[-15:]):
         icon = "✅" if h["available"] else "❌"
         pfx = "discord.gg/" if h.get("vanity") else ""
         ts = datetime.fromtimestamp(h["ts"]).strftime("%H:%M")
-        lines.append(f"> {icon} `{pfx}{h['pseudo']}` — {ts}")
-    e = discord.Embed(title=f"📜  Historique — {len(hist)} entrées", description="\n".join(lines), color=C["info"])
-    e.set_footer(text="meanings · history")
+        badge = f" — {rarity_badge(len(h['pseudo']))}" if h["available"] else ""
+        lines.append(f"> {icon} `{pfx}{h['pseudo']}` · `{ts}`{badge}")
+    desc = "\n".join(lines)
+    pbar = gradient_bar(available_count, len(hist), 12)
+    e = discord.Embed(
+        title=f"📜  Historique — {len(hist)} entrées",
+        description=(f"{desc}\n\n{SEPARATOR_DOTS}\n"
+                     f"✅ `{available_count}` disponibles sur `{len(hist)}` vérifiés\n"
+                     f"```\n{pbar}\n```"),
+        color=C["info"])
+    e.timestamp = datetime.now(timezone.utc)
+    e.set_footer(text="✦ meanings · historique")
     await ctx.send(embed=e)
 
 
@@ -3306,18 +3586,25 @@ async def cmd_myhistory(ctx):
 @bot.command(name="leaderboard")
 async def cmd_leaderboard(ctx):
     if not LEADERBOARD:
-        await ctx.send(embed=make_embed("🏆  Vide", "Pas encore de scans.", C["info"])); return
+        await ctx.send(embed=make_embed("🏆  Vide", "> Pas encore de scans. Lance `+meaningfr` pour commencer !", C["info"])); return
     top = sorted(LEADERBOARD.items(), key=lambda x: x[1], reverse=True)[:10]
-    medals = ["🥇", "🥈", "🥉"] + ["🏅"] * 7
+    leader_count = top[0][1] if top else 1
     lines = []
     for i, (uid, count) in enumerate(top):
         try:
             name = (await bot.fetch_user(uid)).display_name
         except Exception:
             name = f"User#{uid}"
-        lines.append(f"> {medals[i]} **{name}** — `{count}` trouvés")
-    e = discord.Embed(title="🏆  Leaderboard", description="\n".join(lines), color=C["og"])
-    e.set_footer(text="meanings · leaderboard")
+        medal = rank_medal(i + 1)
+        bar = gradient_bar(count, leader_count, 8)
+        lines.append(f"> {medal} **{name}** — `{count}` trouvés\n> {bar}")
+    e = discord.Embed(
+        title="🏆  Leaderboard — Top 10",
+        description=(f"```ansi\n\u001b[1;33m{'═' * 28}\n  CLASSEMENT\n{'═' * 28}\u001b[0m\n```\n"
+                     + "\n".join(lines)),
+        color=C["og"])
+    e.timestamp = datetime.now(timezone.utc)
+    e.set_footer(text="✦ meanings · leaderboard")
     await ctx.send(embed=e)
 
 
@@ -3330,39 +3617,64 @@ async def cmd_serverleaderboard(ctx):
 async def cmd_mytime(ctx):
     hist = HISTORY[ctx.author.id]
     if not hist:
-        await ctx.send(embed=make_embed("📜  Aucun historique", "Lance un scan.", C["info"])); return
+        await ctx.send(embed=make_embed("📜  Aucun historique",
+            "> Lance un scan pour commencer !\n> Essaie `+meaningfr` ou `+lucky`", C["info"])); return
     first = datetime.fromtimestamp(hist[0]["ts"]).strftime("%d/%m/%Y %H:%M")
     last = datetime.fromtimestamp(hist[-1]["ts"]).strftime("%d/%m/%Y %H:%M")
-    e = discord.Embed(title="⏱️  Ton activité", color=C["profile"])
-    e.add_field(name="📅  Premier scan", value=f"`{first}`", inline=True)
-    e.add_field(name="📅  Dernier scan", value=f"`{last}`", inline=True)
-    e.add_field(name="📊  Total entries", value=f"`{len(hist)}`", inline=True)
-    e.set_footer(text="meanings · mytime")
+    span = time.time() - hist[0]["ts"]
+    e = discord.Embed(
+        title=f"⏱️  Activité — {ctx.author.display_name}",
+        description=f"> Actif depuis `{fmt_duration(span)}`",
+        color=C["profile"])
+    e.set_thumbnail(url=ctx.author.display_avatar.url)
+    e.add_field(name="📅  Premier scan", value=f"```\n{first}\n```", inline=True)
+    e.add_field(name="📅  Dernier scan", value=f"```\n{last}\n```", inline=True)
+    e.add_field(name="📊  Total", value=f"```\n{len(hist)} entrées\n```", inline=True)
+    e.timestamp = datetime.now(timezone.utc)
+    e.set_footer(text="✦ meanings · activité")
     await ctx.send(embed=e)
 
 
 @bot.command(name="myscore")
 async def cmd_myscore(ctx):
     found = sum(1 for h in HISTORY[ctx.author.id] if h["available"])
-    e = discord.Embed(title="🏆  Ton score", color=C["og"])
-    e.add_field(name="⭐  Score", value=f"`{found * 10} pts`", inline=True)
-    e.add_field(name="🏆  Rang", value=f"`#{_my_rank(ctx.author.id) or '?'}`", inline=True)
+    score = found * 10
+    rank = _my_rank(ctx.author.id)
+    # Score tier
+    tier = "💎 Diamant" if score >= 500 else "🥇 Or" if score >= 200 else "🥈 Argent" if score >= 100 else "🥉 Bronze" if score >= 30 else "⚪ Débutant"
+    e = discord.Embed(
+        title="🏆  Ton score",
+        description=f"```ansi\n\u001b[1;33m  {score} POINTS\u001b[0m\n```",
+        color=C["og"])
+    e.add_field(name="⭐  Score", value=f"`{score} pts`", inline=True)
+    e.add_field(name="🏆  Rang", value=rank_medal(rank) if rank else "`—`", inline=True)
     e.add_field(name="✅  Trouvés", value=f"`{found}`", inline=True)
-    e.set_footer(text="meanings · myscore")
+    e.add_field(name="🏷️  Tier", value=tier, inline=False)
+    e.timestamp = datetime.now(timezone.utc)
+    e.set_footer(text="✦ meanings · score")
     await ctx.send(embed=e)
 
 
 @bot.command(name="serverstats")
 async def cmd_serverstats(ctx):
-    e = discord.Embed(title="📊  Stats serveur", color=C["stats"])
-    e.add_field(name="🔍  Scans", value=f"`{STATS['scans']:,}`", inline=True)
-    e.add_field(name="✅  Trouvés", value=f"`{STATS['found']:,}`", inline=True)
-    e.add_field(name="📡  Checks", value=f"`{STATS['checked']:,}`", inline=True)
-    e.add_field(name="👀  Watch actifs", value=f"`{sum(len(ws) for ws in WATCHLIST.values())}`", inline=True)
-    e.add_field(name="⭐  Favoris total", value=f"`{sum(len(v) for v in FAVORITES.values())}`", inline=True)
-    e.add_field(name="📜  Historique", value=f"`{sum(len(v) for v in HISTORY.values())}`", inline=True)
-    e.add_field(name="🏆  Chasseurs", value=f"`{len(LEADERBOARD)}`", inline=True)
-    e.set_footer(text="meanings · serverstats")
+    total_watches = sum(len(ws) for ws in WATCHLIST.values())
+    total_favs = sum(len(v) for v in FAVORITES.values())
+    total_hist = sum(len(v) for v in HISTORY.values())
+    e = discord.Embed(
+        title="📊  Stats serveur",
+        description=f"```ansi\n\u001b[1;32m{'─' * 28}\n  VUE D'ENSEMBLE\n{'─' * 28}\u001b[0m\n```",
+        color=C["stats"])
+    e.add_field(name="🔍  Scans", value=f"```\n{STATS['scans']:,}\n```", inline=True)
+    e.add_field(name="✅  Trouvés", value=f"```diff\n+ {STATS['found']:,}\n```", inline=True)
+    e.add_field(name="📡  Checks", value=f"```\n{fmt_number(STATS['checked'])}\n```", inline=True)
+    e.add_field(name="👀  Watch", value=f"`{total_watches}`", inline=True)
+    e.add_field(name="⭐  Favoris", value=f"`{total_favs}`", inline=True)
+    e.add_field(name="📜  Historique", value=f"`{total_hist}`", inline=True)
+    e.add_field(name=SEPARATOR_FANCY,
+        value=f"🏆 `{len(LEADERBOARD)}` chasseurs actifs",
+        inline=False)
+    e.timestamp = datetime.now(timezone.utc)
+    e.set_footer(text="✦ meanings · serverstats")
     await ctx.send(embed=e)
 
 
@@ -3402,20 +3714,34 @@ def _uptime():
 
 @bot.command(name="stats")
 async def cmd_stats(ctx):
-    h, m, _ = _uptime()
-    e = discord.Embed(title="📊  meanings — statistiques", color=C["stats"])
-    e.add_field(name="🔍  Scans", value=f"`{STATS['scans']:,}`", inline=True)
-    e.add_field(name="✅  Trouvés", value=f"`{STATS['found']:,}`", inline=True)
-    e.add_field(name="📡  Checks", value=f"`{STATS['checked']:,}`", inline=True)
-    e.add_field(name="⌨️  Commandes", value=f"`{STATS['commands']:,}`", inline=True)
-    e.add_field(name="👀  Watchlist", value=f"`{len(WATCHLIST):,}`", inline=True)
-    e.add_field(name="⏱️  Uptime", value=f"`{h}h {m}m`", inline=True)
-    e.add_field(name="📚  Dicos", value=f"`{len(ALL_FR):,} FR · {len(ALL_EN):,} EN · {len(ALL_CITIES):,} villes`", inline=False)
+    h, m, s = _uptime()
+    # Build mini sparkline from recent activity
+    total_checks = STATS['checked']
+    total_found = STATS['found']
+    success_rate = f"{total_found / max(total_checks, 1) * 100:.1f}" if total_checks > 0 else "0"
     pseudo_cache = sum(1 for k in CHECKED_CACHE if not k.startswith("v:"))
     vanity_cache = sum(1 for k in CHECKED_CACHE if k.startswith("v:"))
-    e.add_field(name="🗃️  Cache (doublons évités)",
-        value=f"`{pseudo_cache:,} pseudos · {vanity_cache:,} vanités`", inline=False)
-    e.set_footer(text="meanings · stats · +clearcache pour vider le cache")
+
+    e = discord.Embed(
+        title="📊  meanings — Statistiques",
+        description=(f"```ansi\n"
+                     f"\u001b[1;35m{'═' * 32}\n"
+                     f"      TABLEAU DE BORD\n"
+                     f"{'═' * 32}\u001b[0m\n```"),
+        color=C["stats"])
+    e.add_field(name="🔍  Scans lancés", value=f"```\n{STATS['scans']:,}\n```", inline=True)
+    e.add_field(name="✅  Pseudos trouvés", value=f"```diff\n+ {STATS['found']:,}\n```", inline=True)
+    e.add_field(name="📡  Vérifications", value=f"```\n{fmt_number(STATS['checked'])}\n```", inline=True)
+    e.add_field(name="⌨️  Commandes", value=f"```\n{STATS['commands']:,}\n```", inline=True)
+    e.add_field(name="👀  Watchlist", value=f"```\n{len(WATCHLIST):,}\n```", inline=True)
+    e.add_field(name="⏱️  Uptime", value=f"```\n{h}h {m:02d}m {s:02d}s\n```", inline=True)
+    e.add_field(name=f"{SEPARATOR_FANCY}",
+        value=(f"📚 `{len(ALL_FR):,}` FR · `{len(ALL_EN):,}` EN · `{len(ALL_CITIES):,}` villes\n"
+               f"🗃️ Cache : `{pseudo_cache:,}` pseudos · `{vanity_cache:,}` vanités\n"
+               f"📈 Taux de réussite : **{success_rate}%**"),
+        inline=False)
+    e.timestamp = datetime.now(timezone.utc)
+    e.set_footer(text="✦ meanings · +clearcache pour vider le cache")
     await ctx.send(embed=e)
 
 
@@ -3424,27 +3750,51 @@ async def cmd_clearcache(ctx):
     """Vide le cache de pseudos/vanités déjà vérifiés. Usage: +clearcache"""
     before = len(CHECKED_CACHE)
     CHECKED_CACHE.clear()
-    await ctx.send(embed=discord.Embed(
+    e = discord.Embed(
         title="🗑️  Cache vidé",
-        description=(f"> `{before:,}` entrées supprimées.\n"
-                     "> Les prochains scans peuvent re-vérifier tous les pseudos."),
-        color=C["check"]))
+        description=(f"```diff\n- {before:,} entrées supprimées\n```\n"
+                     "> Les prochains scans re-vérifieront tous les pseudos"),
+        color=C["check"])
+    e.timestamp = datetime.now(timezone.utc)
+    e.set_footer(text="✦ meanings · clearcache")
+    await ctx.send(embed=e)
 
 
 @bot.command(name="botinfo")
 async def cmd_botinfo(ctx):
-    h, m, _ = _uptime()
-    e = discord.Embed(title="🤖  meanings — infos", color=C["info"])
-    e.add_field(name="📌  Version", value="`4.0`", inline=True)
-    e.add_field(name="⏱️  Uptime", value=f"`{h}h {m}m`", inline=True)
-    e.add_field(name="🏓  Latence", value=f"`{round(bot.latency * 1000)}ms`", inline=True)
-    e.add_field(name="🇫🇷  FR", value=f"`{len(ALL_FR):,}`", inline=True)
-    e.add_field(name="🇬🇧  EN", value=f"`{len(ALL_EN):,}`", inline=True)
-    e.add_field(name="🌍  Villes", value=f"`{len(ALL_CITIES):,}`", inline=True)
-    e.add_field(name="🎨  Thèmes", value=f"`{len(THEMES)}`", inline=True)
-    e.add_field(name="⚙️  Config",
-        value=f"`PARALLEL={CONFIG['parallel']} · DELAY={CONFIG['check_delay']}s · MAX={CONFIG['max_results']}`", inline=False)
-    e.set_footer(text="meanings v4.0")
+    h, m, s = _uptime()
+    lat = round(bot.latency * 1000)
+    lat_indicator = status_dot("online") if lat < 100 else status_dot("warning") if lat < 300 else status_dot("error")
+    tk_count = len(_USER_TOKENS)
+    tk_status = f"{status_dot('online')} `{tk_count}` token{'s' if tk_count > 1 else ''}" if tk_count else f"{status_dot('error')} Aucun token"
+
+    e = discord.Embed(
+        title="🤖  meanings — Informations",
+        description=(f"```ansi\n"
+                     f"\u001b[1;36m╔══════════════════════════════╗\n"
+                     f"║      MEANINGS BOT v4.0       ║\n"
+                     f"╚══════════════════════════════╝\u001b[0m\n```"),
+        color=C["info"])
+    e.add_field(name="📌  Version", value="```\nv4.0\n```", inline=True)
+    e.add_field(name="⏱️  Uptime", value=f"```\n{h}h {m:02d}m {s:02d}s\n```", inline=True)
+    e.add_field(name="🏓  Latence", value=f"```\n{lat}ms {lat_indicator}\n```", inline=True)
+    e.add_field(name="📚  Dictionnaires",
+        value=(f"🇫🇷 `{len(ALL_FR):,}` mots FR\n"
+               f"🇬🇧 `{len(ALL_EN):,}` mots EN\n"
+               f"🌍 `{len(ALL_CITIES):,}` villes\n"
+               f"🎨 `{len(THEMES)}` thèmes"),
+        inline=True)
+    e.add_field(name="⚙️  Configuration",
+        value=(f"⚡ Parallèle : `{CONFIG['parallel']}`\n"
+               f"⏳ Délai : `{CONFIG['check_delay']}s`\n"
+               f"📊 Max résultats : `{CONFIG['max_results']}`"),
+        inline=True)
+    e.add_field(name="🔑  Tokens", value=tk_status, inline=True)
+    e.add_field(name=SEPARATOR_FANCY,
+        value=f"💻 `{TOTAL_CMDS}` commandes · `{len(HELP_CATEGORIES)}` catégories",
+        inline=False)
+    e.timestamp = datetime.now(timezone.utc)
+    e.set_footer(text="✦ meanings v4.0")
     await ctx.send(embed=e)
 
 
@@ -3452,7 +3802,17 @@ async def cmd_botinfo(ctx):
 async def cmd_ping(ctx):
     lat = round(bot.latency * 1000)
     color = C["check"] if lat < 100 else C["warn"] if lat < 300 else C["error"]
-    await ctx.send(embed=discord.Embed(title="🏓  Pong !", description=f"> Latence : `{lat}ms`", color=color))
+    qual = "Excellent" if lat < 50 else "Bon" if lat < 100 else "Moyen" if lat < 200 else "Lent" if lat < 400 else "Très lent"
+    bar = gradient_bar(max(0, 500 - lat), 500, 10)
+    e = discord.Embed(
+        title="🏓  Pong !",
+        description=(f"```\n{bar}  {lat}ms\n```\n"
+                     f"> {status_dot('online' if lat < 100 else 'warning' if lat < 300 else 'error')} "
+                     f"Qualité : **{qual}**"),
+        color=color)
+    e.timestamp = datetime.now(timezone.utc)
+    e.set_footer(text="✦ meanings · ping")
+    await ctx.send(embed=e)
 
 
 @bot.command(name="resetrate")
@@ -3470,69 +3830,111 @@ async def cmd_resetrate(ctx):
 @bot.command(name="uptime")
 async def cmd_uptime(ctx):
     h, m, s = _uptime()
-    await ctx.send(embed=discord.Embed(title="⏱️  Uptime", description=f"> `{h}h {m}m {s}s`", color=C["info"]))
+    total_sec = h * 3600 + m * 60 + s
+    bar = gradient_bar(min(total_sec, 86400), 86400, 14)
+    e = discord.Embed(
+        title="⏱️  Uptime",
+        description=(f"```\n{bar}\n{h}h {m:02d}m {s:02d}s\n```\n"
+                     f"> {status_dot('online')} En ligne depuis `{fmt_duration(total_sec)}`"),
+        color=C["info"])
+    e.timestamp = datetime.now(timezone.utc)
+    e.set_footer(text="✦ meanings · uptime")
+    await ctx.send(embed=e)
 
 
 @bot.command(name="version")
 async def cmd_version(ctx):
-    e = discord.Embed(title="📌  Version", description=f"> `meanings v4.0`\n> {TOTAL_CMDS} commandes · {len(THEMES)} thèmes", color=C["info"])
-    e.set_footer(text="meanings v4.0")
+    e = discord.Embed(
+        title="📌  meanings — Version",
+        description=(f"```ansi\n"
+                     f"\u001b[1;36m  v4.0 — Enhanced UI Edition\u001b[0m\n```\n"
+                     f"> 💻 `{TOTAL_CMDS}` commandes · 🎨 `{len(THEMES)}` thèmes\n"
+                     f"> 📚 `{len(ALL_FR) + len(ALL_EN):,}` mots · 🔄 Multi-token"),
+        color=C["info"])
+    e.timestamp = datetime.now(timezone.utc)
+    e.set_footer(text="✦ meanings v4.0")
     await ctx.send(embed=e)
 
 
 @bot.command(name="config")
 async def cmd_config(ctx):
-    e = discord.Embed(title="⚙️  Configuration actuelle", color=C["info"])
-    e.add_field(name="🔢  MAX_RESULTS", value=f"`{CONFIG['max_results']}`", inline=True)
-    e.add_field(name="⏱️  CHECK_DELAY", value=f"`{CONFIG['check_delay']}s`", inline=True)
-    e.add_field(name="🔀  PARALLEL", value=f"`{CONFIG['parallel']}`", inline=True)
     dict_state = "✅ ON" if CONFIG.get("dict_only", True) else "❌ OFF"
-    e.add_field(name="📖  DICT_ONLY", value=f"`{dict_state}`", inline=True)
-    e.add_field(name="🔄  TOKENS", value=f"`{len(_USER_TOKENS)}` token(s)", inline=True)
-    e.set_footer(text="meanings · config · +setmax/setdelay/setparallel/dictonly pour modifier")
+    tkn_count = len(_USER_TOKENS)
+    tkn_dot = status_dot("online") if tkn_count > 0 else status_dot("offline")
+    checks_min = round(60 / CONFIG["check_delay"] * CONFIG["parallel"])
+    e = discord.Embed(
+        title="⚙️  Configuration",
+        description=f"```ansi\n\u001b[1;33m{'═' * 28}\n    CONFIG ACTUELLE\n{'═' * 28}\u001b[0m\n```",
+        color=C["info"])
+    e.add_field(name="🔢  MAX_RESULTS", value=f"```\n{CONFIG['max_results']}\n```", inline=True)
+    e.add_field(name="⏱️  CHECK_DELAY", value=f"```\n{CONFIG['check_delay']}s\n```", inline=True)
+    e.add_field(name="🔀  PARALLEL", value=f"```\n{CONFIG['parallel']}\n```", inline=True)
+    e.add_field(name="📖  DICT_ONLY", value=f"{dict_state}", inline=True)
+    e.add_field(name="🔄  TOKENS", value=f"{tkn_dot} `{tkn_count}` token(s)", inline=True)
+    e.add_field(name="⚡  Vitesse", value=f"~`{checks_min}` checks/min", inline=True)
+    e.timestamp = datetime.now(timezone.utc)
+    e.set_footer(text="✦ meanings · +setmax / +setdelay / +setparallel / +dictonly")
     await ctx.send(embed=e)
 
 
 @bot.command(name="apistatus")
 async def cmd_apistatus(ctx):
-    msg = await ctx.send(embed=make_embed(description="```\n🔎  Test API Discord...\n```", footer="apistatus"))
+    msg = await ctx.send(embed=make_embed(description=scan_header("Test API Discord", "📡"), footer="apistatus"))
     t0 = time.time()
     async with aiohttp.ClientSession() as session:
         try:
             async with session.get("https://discord.com/api/v9/gateway", timeout=aiohttp.ClientTimeout(total=5)) as r:
                 lat = round((time.time() - t0) * 1000)
                 if r.status == 200:
-                    e = discord.Embed(title="✅  API Discord — OK", description=f"> Gateway : `{lat}ms`\n> Status : `{r.status}`", color=C["check"])
+                    q = "Excellent" if lat < 50 else "Bon" if lat < 150 else "Moyen" if lat < 300 else "Lent"
+                    dot = status_dot("online") if lat < 150 else status_dot("idle") if lat < 300 else status_dot("dnd")
+                    e = discord.Embed(
+                        title=f"{dot}  API Discord — OK",
+                        description=(f"```diff\n+ Gateway : {lat}ms ({q})\n+ Status  : {r.status}\n```"),
+                        color=C["check"])
                 else:
-                    e = discord.Embed(title="⚠️  API Discord — Dégradée", description=f"> Status : `{r.status}`", color=C["warn"])
+                    e = discord.Embed(title=f"{status_dot('idle')}  API Discord — Dégradée",
+                        description=f"```diff\n- Status : {r.status}\n```", color=C["warn"])
         except Exception as ex:
-            e = make_embed("❌  API Discord — Hors ligne", f"> `{ex}`", C["error"])
-    e.set_footer(text="meanings · apistatus")
+            e = discord.Embed(title=f"{status_dot('offline')}  API Discord — Hors ligne",
+                description=f"```\n{ex}\n```", color=C["error"])
+    e.timestamp = datetime.now(timezone.utc)
+    e.set_footer(text="✦ meanings · apistatus")
     await msg.edit(embed=e)
 
 
 @bot.command(name="status")
 async def cmd_status(ctx):
-    h, m, _ = _uptime()
+    h, m, s = _uptime()
     lat = round(bot.latency * 1000)
+    q = "Excellent" if lat < 100 else "Bon" if lat < 200 else "Moyen" if lat < 400 else "Lent"
+    dot = status_dot("online") if lat < 150 else status_dot("idle") if lat < 300 else status_dot("dnd")
     color = C["check"] if lat < 100 else C["warn"] if lat < 300 else C["error"]
-    e = discord.Embed(title="🟢  Bot en ligne", color=color)
-    e.add_field(name="🏓  Latence", value=f"`{lat}ms`", inline=True)
-    e.add_field(name="⏱️  Uptime", value=f"`{h}h {m}m`", inline=True)
-    e.add_field(name="📊  Scans", value=f"`{STATS['scans']:,}`", inline=True)
-    e.set_footer(text="meanings · status")
+    e = discord.Embed(
+        title=f"{dot}  Bot en ligne",
+        description=f"> Latence `{lat}ms` — {q}",
+        color=color)
+    e.add_field(name="🏓  Ping", value=f"```\n{lat}ms\n```", inline=True)
+    e.add_field(name="⏱️  Uptime", value=f"```\n{h}h {m:02d}m\n```", inline=True)
+    e.add_field(name="📊  Scans", value=f"```\n{STATS['scans']:,}\n```", inline=True)
+    e.timestamp = datetime.now(timezone.utc)
+    e.set_footer(text="✦ meanings · status")
     await ctx.send(embed=e)
 
 
 @bot.command(name="dico")
 async def cmd_dico(ctx):
     total = len(ALL_FR) + len(ALL_EN) + len(ALL_CITIES)
-    e = discord.Embed(title="📚  Dicos chargés", color=C["info"])
-    e.add_field(name="🇫🇷  Français", value=f"`{len(ALL_FR):,} mots`", inline=True)
-    e.add_field(name="🇬🇧  Anglais", value=f"`{len(ALL_EN):,} mots`", inline=True)
-    e.add_field(name="🌍  Villes", value=f"`{len(ALL_CITIES):,}`", inline=True)
-    e.add_field(name="📊  Total", value=f"`{total:,} entrées`", inline=False)
-    e.set_footer(text="meanings · dico · +themes pour la liste des thèmes")
+    e = discord.Embed(
+        title="📚  Dictionnaires",
+        description=f"```ansi\n\u001b[1;32m{'═' * 28}\n   {fmt_number(total)} ENTRÉES CHARGÉES\n{'═' * 28}\u001b[0m\n```",
+        color=C["info"])
+    e.add_field(name="🇫🇷  Français", value=f"```\n{len(ALL_FR):,} mots\n```", inline=True)
+    e.add_field(name="🇬🇧  Anglais", value=f"```\n{len(ALL_EN):,} mots\n```", inline=True)
+    e.add_field(name="🌍  Villes", value=f"```\n{len(ALL_CITIES):,}\n```", inline=True)
+    e.add_field(name="🎨  Thèmes", value=f"> `{len(THEMES)}` thèmes dispo — `+themes`", inline=False)
+    e.timestamp = datetime.now(timezone.utc)
+    e.set_footer(text="✦ meanings · dico")
     await ctx.send(embed=e)
 
 
@@ -3541,44 +3943,65 @@ async def cmd_themes(ctx):
     names = sorted(THEMES.keys())
     lines = [f"> `+{n}`" for n in names]
     third = math.ceil(len(lines) / 3)
-    e = discord.Embed(title=f"🎨  Thèmes disponibles — {len(names)}", color=C["info"])
+    e = discord.Embed(
+        title=f"🎨  Thèmes — {len(names)} disponibles",
+        description=f"> Utilise `+<theme>` pour lancer un scan thématique",
+        color=C["info"])
     for i in range(3):
         chunk = lines[i * third:(i + 1) * third]
         if chunk: e.add_field(name="​", value="\n".join(chunk), inline=True)
-    e.set_footer(text="meanings · themes · +<theme> pour scanner")
+    e.timestamp = datetime.now(timezone.utc)
+    e.set_footer(text="✦ meanings · themes")
     await ctx.send(embed=e)
 
 
 @bot.command(name="commands")
 async def cmd_commands(ctx):
-    e = discord.Embed(title=f"⌨️  Total commandes : {TOTAL_CMDS}", color=C["info"])
+    e = discord.Embed(
+        title=f"⌨️  {TOTAL_CMDS} Commandes",
+        description=f"```ansi\n\u001b[1;36m{'═' * 28}\n   CATÉGORIES\n{'═' * 28}\u001b[0m\n```",
+        color=C["info"])
     for key, cat in HELP_CATEGORIES.items():
         e.add_field(name=f"{cat['emoji']} {cat['label']}", value=f"`{len(cat['cmds'])} cmds`", inline=True)
-    e.set_footer(text="meanings · +helpall pour tout voir")
+    e.timestamp = datetime.now(timezone.utc)
+    e.set_footer(text="✦ meanings · +helpall")
     await ctx.send(embed=e)
 
 
 @bot.command(name="about")
 async def cmd_about(ctx):
     h, m, _ = _uptime()
-    e = discord.Embed(title="✦  meanings — About",
-        description=("> Bot de recherche de pseudos et vanity Discord.\n"
-                     f"> **{TOTAL_CMDS} commandes** · Préfixe `+`\n"
-                     f"> `{len(ALL_FR):,}` mots FR · `{len(ALL_EN):,}` mots EN · `{len(ALL_CITIES):,}` villes\n"
-                     f"> `{len(THEMES)}` thèmes · Uptime `{h}h {m}m`"), color=C["info"])
-    e.set_footer(text="meanings v4.0 · +help pour l'aide")
+    total_words = len(ALL_FR) + len(ALL_EN) + len(ALL_CITIES)
+    e = discord.Embed(
+        title="✦  meanings",
+        description=(f"```ansi\n\u001b[1;35m{'═' * 30}\n"
+                     f"   MEANINGS — PSEUDO FINDER\n"
+                     f"{'═' * 30}\u001b[0m\n```\n"
+                     f"> Bot de recherche de pseudos et vanity Discord\n\n"
+                     f"⌨️ **{TOTAL_CMDS}** commandes · Préfixe `+`\n"
+                     f"📚 **{fmt_number(total_words)}** mots · `{len(THEMES)}` thèmes\n"
+                     f"⏱️ Uptime `{h}h {m:02d}m`"),
+        color=C["info"])
+    e.timestamp = datetime.now(timezone.utc)
+    e.set_footer(text="✦ meanings v4.0 · +help")
     await ctx.send(embed=e)
 
 
 @bot.command(name="ratelimit")
 async def cmd_ratelimit(ctx):
     delay, parallel = CONFIG["check_delay"], CONFIG["parallel"]
-    e = discord.Embed(title="⚡  Rate Limit Info", color=C["info"])
-    e.add_field(name="⏱️  Délai", value=f"`{delay}s`", inline=True)
-    e.add_field(name="🔀  Parallèle", value=f"`{parallel}`", inline=True)
-    e.add_field(name="📊  Checks/min", value=f"~`{round(60 / delay * parallel)}`", inline=True)
-    e.add_field(name="💡  Conseil", value="> Si tu vois des 429, utilise `+setdelay 0.5` ou `+snail`", inline=False)
-    e.set_footer(text="meanings · ratelimit")
+    cpm = round(60 / delay * parallel)
+    speed_bar = gradient_bar(min(cpm, 200), 200, 10)
+    e = discord.Embed(
+        title="⚡  Rate Limit",
+        description=f"> Vitesse actuelle : ~`{cpm}` checks/min\n{speed_bar}",
+        color=C["cooldown"])
+    e.add_field(name="⏱️  Délai", value=f"```\n{delay}s\n```", inline=True)
+    e.add_field(name="🔀  Parallèle", value=f"```\n{parallel}\n```", inline=True)
+    e.add_field(name="📊  Checks/min", value=f"```\n~{cpm}\n```", inline=True)
+    e.add_field(name="💡  Conseil", value="> 429 ? → `+setdelay 0.5` ou `+snail`", inline=False)
+    e.timestamp = datetime.now(timezone.utc)
+    e.set_footer(text="✦ meanings · ratelimit")
     await ctx.send(embed=e)
 
 
@@ -3836,17 +4259,21 @@ def _find_cmd(query):
 
 
 def _build_help_home_embed():
-    lines = "\n".join(f"`{len(c['cmds']):02d}`  **{c['label']}**" for c in HELP_CATEGORIES.values())
+    lines = "\n".join(f"{c['emoji']} `{len(c['cmds']):02d}` **{c['label']}**" for c in HELP_CATEGORIES.values())
     e = discord.Embed(
-        title="Help - meanings",
+        title="📖  Help — meanings",
         description=(
-            "**Bienvenue dans le système d'aide de meanings !**\n\n"
-            "Sélectionnez une catégorie ci-dessous pour découvrir toutes les commandes disponibles.\n"
-            f"Commandes disponibles : `{TOTAL_CMDS}` · Préfixe : `+`\n\n"
+            f"```ansi\n"
+            f"\u001b[1;35m{'═' * 32}\n"
+            f"    SYSTÈME D'AIDE\n"
+            f"{'═' * 32}\u001b[0m\n```\n"
+            f"💻 `{TOTAL_CMDS}` commandes · Préfixe : `+`\n\n"
             f"{lines}\n\n"
-            "`+help <commande>` · `+help <catégorie>` · `+help all`"),
+            f"{SEPARATOR_DOTS}\n"
+            f"`+help <commande>` · `+help <catégorie>` · `+help all`"),
         color=C["info"])
-    e.set_footer(text="✦ meanings")
+    e.timestamp = datetime.now(timezone.utc)
+    e.set_footer(text="✦ meanings · help")
     return e
 
 
@@ -4562,37 +4989,48 @@ class _PanelCtx:
 
 
 def _panel_embed():
-    e = discord.Embed(title="SearchTag — Panel de recherche", color=C["info"])
+    e = discord.Embed(
+        title="SearchTag — Panel de recherche",
+        description=(f"```ansi\n"
+                     f"\u001b[1;35m╔══════════════════════════════╗\n"
+                     f"║      SEARCHTAG  PANEL        ║\n"
+                     f"╚══════════════════════════════╝\u001b[0m\n```"),
+        color=C["info"])
     e.add_field(name="🔔  Utilisation responsable",
-                value="> Respectez les CGU de Discord et des plateformes interrogées.\n"
-                      "> Aucune donnée privée n'est collectée : uniquement des profils publics et la disponibilité de pseudos.",
+                value=("> Respectez les CGU de Discord et des plateformes interrogées.\n"
+                       "> Aucune donnée privée n'est collectée."),
                 inline=False)
     # ── Services + tokens ──
     tk_count = len(_USER_TOKENS)
-    tk_str = f" · {tk_count} token{'s' if tk_count > 1 else ''}" if tk_count else " · ⚠️ USER_TOKEN manquant"
-    svc_lines = f"● En ligne{tk_str}"
-    e.add_field(name="🟢  Services", value=f"```\n{svc_lines}\n```", inline=False)
+    if tk_count:
+        now = time.time()
+        active = sum(1 for t in _USER_TOKENS if _TOKEN_COOLDOWNS.get(t, 0) <= now)
+        paused = tk_count - active
+        tk_lines = (f"{status_dot('online')} En ligne · {tk_count} token{'s' if tk_count > 1 else ''}\n"
+                    f"{gradient_bar(active, tk_count, 12)}\n"
+                    f"✅ {active} actifs · ⏸️ {paused} en pause")
+    else:
+        tk_lines = f"{status_dot('error')} USER_TOKEN manquant"
+    e.add_field(name="🟢  Services", value=f"```\n{tk_lines}\n```", inline=False)
     # ── Config active ──
     dict_mode = "✅ ON" if CONFIG.get("dict_only") else "❌ OFF"
     cfg_lines = (
-        f"Mode dictionnaire : {dict_mode}\n"
-        f"Résultats max : {CONFIG.get('max_results', MAX_RESULTS)}\n"
-        f"Délai check : {CONFIG.get('check_delay', CHECK_DELAY)}s\n"
-        f"Parallèle : {CONFIG.get('parallel', PARALLEL)}"
+        f"┌─ Mode dictionnaire : {dict_mode}\n"
+        f"├─ Résultats max     : {CONFIG.get('max_results', MAX_RESULTS)}\n"
+        f"├─ Délai check       : {CONFIG.get('check_delay', CHECK_DELAY)}s\n"
+        f"└─ Parallèle         : {CONFIG.get('parallel', PARALLEL)}"
     )
     e.add_field(name="⚙️  Configuration", value=f"```\n{cfg_lines}\n```", inline=False)
     # ── Outils + wordlists ──
-    e.add_field(name="📁  Outils",
-                value=f"```\nOSINT Profile · Username · Vanity · Rare\n{len(ALL_FR):,} mots FR · {len(ALL_EN):,} mots EN · {len(THEMES)} thèmes\n```",
+    e.add_field(name="📁  Outils & Dictionnaires",
+                value=(f"```\n"
+                       f"┌─ Modules : OSINT · Username · Vanity · Rare\n"
+                       f"├─ 🇫🇷 {len(ALL_FR):>7,} mots FR\n"
+                       f"├─ 🇬🇧 {len(ALL_EN):>7,} mots EN\n"
+                       f"└─ 🎨 {len(THEMES):>7} thèmes\n```"),
                 inline=False)
-    # ── Rotation tokens ──
-    if tk_count > 1:
-        now = time.time()
-        active = sum(1 for t in _USER_TOKENS if _TOKEN_COOLDOWNS.get(t, 0) <= now)
-        e.add_field(name="🔄  Rotation tokens",
-                    value=f"```\n{active}/{tk_count} actifs · cooldown : {sum(1 for t in _USER_TOKENS if _TOKEN_COOLDOWNS.get(t, 0) > now)} en pause\n```",
-                    inline=False)
-    e.set_footer(text=SITE_INVITE)
+    e.timestamp = datetime.now(timezone.utc)
+    e.set_footer(text=f"✦ {SITE_INVITE}")
     e.set_image(url="attachment://searchtag_banner.jpg")
     return e
 
@@ -4823,6 +5261,10 @@ async def _run_osint_profile(interaction, username):
     blind = sorted({r["source"] for r in results if r["found"] is None})
     total = len(_OSINT_SOURCES)
 
+    checked = total - len(blind)
+    hit_pct = f"{len(hits) / max(checked, 1) * 100:.0f}"
+    bar = gradient_bar(len(hits), checked, 10)
+
     e = discord.Embed(title=f"🔎  Profil — {username}", color=C["profile"] if hits else C["warn"])
     if hits:
         lines = []
@@ -4830,23 +5272,25 @@ async def _run_osint_profile(interaction, username):
             line = f"✅ **[{r['source']}]({r['url']})**" if r.get("url") else f"✅ **{r['source']}**"
             if r.get("variant") != username: line += f" _(variante `{r['variant']}`)_"
             if r.get("name"):      line += f" — {str(r['name'])[:40]}"
-            if r.get("followers") is not None: line += f" · {r['followers']:,} abonnés"
+            if r.get("followers") is not None: line += f" · {fmt_number(r['followers'])} abonnés"
             if r.get("bio"):       line += f"\n> _{str(r['bio'])[:100]}_"
             lines.append(line)
-        e.description = f"**{len(hits)} compte(s) trouvé(s)** sur {total} sources vérifiées\n\n" + "\n".join(lines)
+        e.description = (f"**{len(hits)}** compte(s) sur {checked} sources ({hit_pct}%)\n"
+                         f"{bar}\n\n" + "\n".join(lines))
         avatar = next((r["avatar"] for r in hits if r.get("avatar")), None)
         if avatar: e.set_thumbnail(url=avatar)
     else:
-        e.description = (f"Aucun compte public trouvé pour `{username}` sur **{total - len(blind)}** sources vérifiées "
-                         f"(variantes testées aussi).\n> Le pseudo n'existe peut-être sur aucune de ces plateformes.")
+        e.description = (f"Aucun compte public trouvé pour `{username}` sur **{checked}** sources\n{bar}\n"
+                         f"> Variantes testées · aucun résultat")
     if nones:
         e.add_field(name=f"❌  Pas de compte ({len(nones)})", value=", ".join(nones)[:1000], inline=False)
     if blind:
-        e.add_field(name=f"⚠️  Non vérifiable depuis le serveur ({len(blind)})",
-                    value=", ".join(blind)[:1000] + "\n> Ouvre le lien à la main si besoin.", inline=False)
-    e.add_field(name="🔗  À vérifier à la main (login requis)",
+        e.add_field(name=f"⚠️  Non vérifiable ({len(blind)})",
+                    value=", ".join(blind)[:1000] + "\n> Vérifie manuellement", inline=False)
+    e.add_field(name="🔗  Vérification manuelle",
                 value=" · ".join(f"[{n}]({u.format(u=username)})" for n, u in _OSINT_LINKS), inline=False)
-    e.set_footer(text="SearchTag · profils publics uniquement")
+    e.timestamp = datetime.now(timezone.utc)
+    e.set_footer(text="✦ SearchTag · profils publics uniquement")
     await interaction.followup.send(embed=e)
 
 
@@ -4898,7 +5342,12 @@ async def _resolve_discord_user(ident, guild=None):
 def _discord_profile_embed(user, guild=None):
     shown = getattr(user, "global_name", None) or user.name
     color = user.accent_color or C["profile"]
-    e = discord.Embed(title=f"👤  {shown}", color=color)
+    uname_len = len(user.name)
+    badge = rarity_badge(uname_len)
+    e = discord.Embed(
+        title=f"👤  {shown}",
+        description=f"> {badge} · `{uname_len}` caractères",
+        color=color)
     e.set_thumbnail(url=user.display_avatar.replace(size=512).url)
     if getattr(user, "banner", None):
         e.set_image(url=user.banner.replace(size=1024).url)
@@ -4907,17 +5356,21 @@ def _discord_profile_embed(user, guild=None):
     e.add_field(name="🤖  Type", value="Bot" if user.bot else "Utilisateur", inline=True)
     e.add_field(name="📅  Compte créé", value=f"<t:{int(user.created_at.timestamp())}:D> (<t:{int(user.created_at.timestamp())}:R>)", inline=False)
     flags = [lbl for k, lbl in _BADGES.items() if getattr(user.public_flags, k, False)]
-    e.add_field(name="🏅  Badges", value="\n".join(flags) if flags else "Aucun badge public", inline=False)
+    if flags:
+        e.add_field(name=f"🏅  Badges ({len(flags)})", value="\n".join(flags), inline=False)
+    else:
+        e.add_field(name="🏅  Badges", value="> Aucun badge public", inline=False)
     if user.accent_color:
-        e.add_field(name="🎨  Couleur de profil", value=f"`{user.accent_color}`", inline=True)
+        e.add_field(name="🎨  Couleur", value=f"`{user.accent_color}`", inline=True)
     if getattr(user, "avatar", None):
-        e.add_field(name="🖼️  Avatar", value=f"[Ouvrir en grand]({user.avatar.replace(size=1024).url})", inline=True)
+        e.add_field(name="🖼️  Avatar", value=f"[Ouvrir]({user.avatar.replace(size=1024).url})", inline=True)
     if getattr(user, "banner", None):
-        e.add_field(name="🌄  Bannière", value=f"[Ouvrir en grand]({user.banner.replace(size=1024).url})", inline=True)
+        e.add_field(name="🌄  Bannière", value=f"[Ouvrir]({user.banner.replace(size=1024).url})", inline=True)
     mb = guild.get_member(user.id) if guild else None
     if mb and mb.joined_at:
         e.add_field(name="📥  Sur ce serveur", value=f"Arrivé <t:{int(mb.joined_at.timestamp())}:R>", inline=False)
-    e.set_footer(text="SearchTag · profil Discord public")
+    e.timestamp = datetime.now(timezone.utc)
+    e.set_footer(text="✦ SearchTag · profil Discord")
     return e
 
 
@@ -5066,27 +5519,36 @@ async def cmd_tokentest(ctx):
     if not is_owner(ctx): return await _deny(ctx)
     if not USER_TOKEN:
         await ctx.send(embed=token_missing_embed()); return
+    msg = await ctx.send(embed=make_embed(description=scan_header("Test du token", "🔧"), footer="tokentest"))
     lines = []
+    token_ok = False
     async with aiohttp.ClientSession() as session:
         try:
             async with session.get("https://discord.com/api/v9/users/@me", headers=get_user_headers(),
                                    timeout=aiohttp.ClientTimeout(total=8)) as r:
                 if r.status == 200:
                     d = await r.json()
-                    lines.append(f"> ✅ Token **valide** — compte : `{d.get('username')}`")
+                    token_ok = True
+                    lines.append(f"```diff\n+ Token valide — {d.get('username')}\n```")
                 else:
-                    lines.append(f"> ❌ `/users/@me` → **{r.status}** (token invalide/expiré si 401)")
+                    lines.append(f"```diff\n- /users/@me → {r.status}\n```")
         except Exception as ex:
-            lines.append(f"> ⚠️ `/users/@me` : erreur réseau `{ex}`")
+            lines.append(f"```\n⚠️ Erreur réseau : {ex}\n```")
         r2 = await check_available(session, "zzqx" + str(random.randint(1000, 9999)))
         st = LAST_POMELO.get("status")
-        lines.append(f"> Test pseudo (`pomelo-attempt`) → **{st}** · résultat : `{r2}`")
-        if r2 not in (True, False):
+        pomelo_ok = r2 in (True, False)
+        dot1 = status_dot("online") if token_ok else status_dot("offline")
+        dot2 = status_dot("online") if pomelo_ok else status_dot("offline")
+        lines.append(f"\n{dot1} `/users/@me` — {'OK' if token_ok else 'FAIL'}")
+        lines.append(f"{dot2} `pomelo-attempt` — **{st}** · `{r2}`")
+        if not pomelo_ok:
             lines.append(_fail_desc())
-    e = discord.Embed(title="🔧  Test du token", description="\n".join(lines),
-                      color=C["check"] if r2 in (True, False) else C["error"])
-    e.set_footer(text="meanings · tokentest")
-    await ctx.send(embed=e)
+    e = discord.Embed(title="🔧  Test du token",
+        description="\n".join(lines),
+        color=C["check"] if token_ok and pomelo_ok else C["error"])
+    e.timestamp = datetime.now(timezone.utc)
+    e.set_footer(text="✦ meanings · tokentest")
+    await msg.edit(embed=e)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
