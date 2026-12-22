@@ -4991,7 +4991,7 @@ class _PanelCtx:
 def _panel_embed():
     e = discord.Embed(
         title="SearchTag — Panel de recherche",
-        
+        description="",
         color=C["info"])
     e.add_field(name="🔔  Utilisation responsable",
                 value=("> Respectez les CGU de Discord et des plateformes interrogées.\n"
@@ -5009,13 +5009,13 @@ def _panel_embed():
     else:
         tk_lines = f"{status_dot('error')} USER_TOKEN manquant"
     e.add_field(name="🟢  Services", value=f"```\n{tk_lines}\n```", inline=False)
-    # ── Config active ──
-    dict_mode = "✅ ON" if CONFIG.get("dict_only") else "❌ OFF"
-    cfg_lines = (
-        
+    # ── Outils + wordlists ──
+    e.add_field(name="📁  Outils & Dictionnaires",
+                value=(f"```\n"
                        f"┌─ Modules : OSINT · Username · Vanity · Rare\n"
                        f"├─ 🇫🇷 {len(ALL_FR):>7,} mots FR\n"
                        f"├─ 🇬🇧 {len(ALL_EN):>7,} mots EN\n"
+                       f"└─ 🎨 {len(THEMES):>7} thèmes\n```"),
                 inline=False)
     e.timestamp = datetime.now(timezone.utc)
     e.set_footer(text=f"✦ {SITE_INVITE}")
