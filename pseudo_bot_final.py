@@ -12,6 +12,7 @@ import unicodedata
 import os
 import urllib.request
 import time
+_BOOT_TIME = time.time()
 import csv
 import math
 import string
@@ -51,10 +52,40 @@ PREFIX      = "+"
 START_TIME  = time.time()
 OWNER_ID    = int(os.environ.get("OWNER_ID", "0") or 0)
 
+# ── MULTI-TOKEN ROTATION ─────────────────────────────────────────────────────
+# Supporte plusieurs user tokens séparés par des virgules dans USER_TOKEN.
+# Rotation round-robin + marquage individuel des tokens rate-limited.
+# Identique au système implémenté sur le site SearchTag.
+_USER_TOKENS: list[str] = [t.strip() for t in USER_TOKEN.split(",") if t.strip()] if USER_TOKEN else []
+_TOKEN_INDEX: int = 0
+_TOKEN_COOLDOWNS: dict[str, float] = {}  # token → timestamp de fin de cooldown
 
-def get_user_headers():
+
+def _pick_user_token() -> str | None:
+    """Round-robin sur les tokens disponibles (non rate-limited)."""
+    global _TOKEN_INDEX
+    if not _USER_TOKENS:
+        return None
+    now = time.time()
+    for _ in range(len(_USER_TOKENS)):
+        t = _USER_TOKENS[_TOKEN_INDEX % len(_USER_TOKENS)]
+        _TOKEN_INDEX += 1
+        cd = _TOKEN_COOLDOWNS.get(t, 0)
+        if cd <= now:
+            return t
+    # tous bloqués → renvoie celui dont le cooldown finit le plus tôt
+    return min(_USER_TOKENS, key=lambda tk: _TOKEN_COOLDOWNS.get(tk, 0))
+
+
+def _mark_token_limited(token: str, seconds: float = 10):
+    """Marque un token comme rate-limited pour `seconds` secondes."""
+    _TOKEN_COOLDOWNS[token] = time.time() + seconds
+
+
+def get_user_headers(token: str | None = None):
+    t = token or _pick_user_token() or USER_TOKEN
     return {
-        "Authorization": USER_TOKEN,
+        "Authorization": t,
         "Content-Type":  "application/json",
         "User-Agent":    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
     }
@@ -69,7 +100,7 @@ LEADERBOARD  = defaultdict(int)
 FAV_NOTES    = defaultdict(dict)
 FAV_TAGS     = defaultdict(dict)
 WATCH_PAUSED = set()
-CONFIG       = {"max_results": MAX_RESULTS, "check_delay": CHECK_DELAY, "parallel": PARALLEL}
+CONFIG       = {"max_results": MAX_RESULTS, "check_delay": CHECK_DELAY, "parallel": PARALLEL, "dict_only": True}
 TOTAL_CMDS   = 0
 RATE         = {"until": 0.0}   # fin du blocage 429 sur la route pseudo
 CHECKED_CACHE: set = set()      # pseudos déjà vérifiés — jamais re-envoyés à l'API
@@ -975,12 +1006,26 @@ def to_underscore(word):
 # ──────────────────────────────────────────────────────────────────────────────
 def build_pool(word_list, n=100, min_len=3, max_len=16,
                aesthetic=False, leet=False, reverse=False, underscore=False,
-               preserve_order=False):
+               preserve_order=False, dict_only=None):
+    # dict_only=None → suit CONFIG["dict_only"] (True par défaut)
+    # dict_only=True  → uniquement des vrais mots de dictionnaire (aucun combo/suffixe)
+    # dict_only=False → mode complet avec combos, suffixes, triplets etc.
+    if dict_only is None:
+        dict_only = CONFIG.get("dict_only", True)
+
     solo = [w for w in word_list if min_len <= len(w) <= max_len and is_valid(w)]
     if not solo:
         return []
     if not preserve_order:
         random.shuffle(solo)
+
+    # ── MODE DICTIONNAIRE PUR ────────────────────────────────────────────────
+    # Ne renvoie QUE des vrais mots existants dans les wordlists FR/EN/thèmes.
+    # Aucune combinaison, aucun suffixe numérique, aucun transform leet.
+    if dict_only:
+        return solo[:n]
+    # ─────────────────────────────────────────────────────────────────────────
+
     pool: set[str] = set(solo[:n])
 
     if aesthetic:
@@ -1018,7 +1063,6 @@ def build_pool(word_list, n=100, min_len=3, max_len=16,
             combos.append(ba)
 
     # ── Triplets (a+b+c) ──────────────────────────────────────────────────────
-    # Mots courts (3-5 chars) → les triplets restent sous max_len facilement
     shorts = [w for w in solo if 3 <= len(w) <= 5]
     random.shuffle(shorts)
     src_tri = shorts[:300]
@@ -1030,7 +1074,6 @@ def build_pool(word_list, n=100, min_len=3, max_len=16,
             combos.append(abc)
 
     # ── Suffixes numériques : mot + 1-3 chiffres ─────────────────────────────
-    #    génère des milliers de variantes uniques par run
     num_src = random.sample(solo, min(400, len(solo)))
     for w in num_src:
         if len(combos) >= n * 15: break
@@ -1043,7 +1086,6 @@ def build_pool(word_list, n=100, min_len=3, max_len=16,
             v = w + suffix
             if is_valid(v):
                 combos.append(v)
-        # préfixe numérique aussi
         for prefix in (str(random.randint(0, 9)), str(random.randint(10, 99))):
             v = prefix + w
             if is_valid(v):
@@ -1093,23 +1135,48 @@ def _fail_desc():
                 "verrouillé, captcha exigé, ou IP du serveur (Railway) bloquée.\n"
                 f"> Détail : `{body[:150]}`")
     if st == 400:
+        # parsing intelligent du 400 (porté depuis SearchTag)
+        low = body.lower()
+        if _RE_THROTTLED.search(low):
+            return ("> **400 — compte Discord throttlé.**\n> Le compte change de pseudo trop souvent — "
+                    "Discord refuse temporairement toute vérification.\n> Laisse reposer le token "
+                    "ou utilise plusieurs comptes en rotation (`USER_TOKEN=tok1,tok2,...`).")
         return f"> **400 — requête refusée par Discord.**\n> Détail : `{body[:150]}`"
     if st is None:
         return f"> **Erreur réseau** vers Discord.\n> Détail : `{body[:150]}`"
     return f"> **Réponse inattendue ({st}).**\n> Détail : `{body[:150]}`\n> Fais `+tokentest` pour diagnostiquer."
 
 
+# ── Regex de classification des erreurs Discord (identique au site SearchTag) ─
+_RE_THROTTLED = re.compile(
+    r"too fast|too quickly|slow down|try again later|ralentis|trop vite|trop rapidement",
+    re.IGNORECASE,
+)
+_RE_TAKEN = re.compile(
+    r"already taken|already in use|too many users|username is unavailable|this username|is already registered",
+    re.IGNORECASE,
+)
+
+
 # ── CHECK PSEUDO ──────────────────────────────────────────────────────────────
-async def check_available(session, username):
-    if not USER_TOKEN:
+# Améliorations portées depuis le site SearchTag :
+#  1. Multi-token rotation : chaque appel choisit un token via round-robin
+#  2. Parsing intelligent des 4xx : distingue "account throttled" (le compte
+#     a trop changé de pseudo récemment) de "pseudo réellement pris"
+#  3. Retry automatique sur erreur réseau transitoire (1 tentative)
+#  4. Sur 429, marque le token individuel et tente un autre token s'il en reste
+async def check_available(session, username, _retry=0):
+    if not _USER_TOKENS and not USER_TOKEN:
         return None
+    token = _pick_user_token() or USER_TOKEN
     url = "https://discord.com/api/v9/users/@me/pomelo-attempt"
     try:
         async with session.post(url, json={"username": username},
-                headers=get_user_headers(), timeout=aiohttp.ClientTimeout(total=5)) as r:
+                headers=get_user_headers(token), timeout=aiohttp.ClientTimeout(total=5)) as r:
             body = await r.text()
             LAST_POMELO.update({"status": r.status, "body": body[:300], "ts": time.time()})
             print(f"[DEBUG] pomelo {username} → {r.status} {body[:120]}", flush=True)
+
             if r.status == 200:
                 STATS["checked"] += 1
                 import json as _json
@@ -1117,23 +1184,63 @@ async def check_available(session, username):
                     data = _json.loads(body)
                 except Exception:
                     data = {}
-                return not data.get("taken", True)
+                # Discord renvoie { taken: true/false } — vérifie les deux clés
+                if data.get("taken") is True:
+                    return False
+                if data.get("taken") is False:
+                    return True
+                if data.get("available") is True:
+                    return True
+                if data.get("available") is False:
+                    return False
+                # 200 sans clé explicite → considéré comme libre
+                return True
+
             elif r.status == 401:
                 return "INVALID_TOKEN"
+
             elif r.status == 429:
-                retry = float(r.headers.get("Retry-After", 3))
+                retry_s = float(r.headers.get("Retry-After", 3))
                 try:
                     import json as _j
-                    retry = float(_j.loads(body).get("retry_after", retry))
+                    retry_s = float(_j.loads(body).get("retry_after", retry_s))
                 except Exception:
                     pass
-                retry = min(retry, 60)  # cap à 60s max pour éviter les blocages trop longs
-                RATE["until"] = time.time() + retry
-                print(f"[DEBUG] pomelo RATE_LIMITED — cooldown {retry:.1f}s", flush=True)
+                retry_s = min(retry_s, 60)
+                # marque CE token (pas le rate global) pour permettre la rotation
+                _mark_token_limited(token, retry_s)
+                RATE["until"] = time.time() + retry_s
+                print(f"[DEBUG] pomelo RATE_LIMITED — token ...{token[-6:]} cooldown {retry_s:.1f}s", flush=True)
+                # si d'autres tokens sont disponibles, retente avec le suivant
+                if len(_USER_TOKENS) > 1 and _retry < 1:
+                    return await check_available(session, username, _retry=1)
                 return "RATE_LIMITED"
+
+            # ── 4xx : parsing du corps pour distinguer throttle / pris / ambigu ──
+            elif 400 <= r.status < 500:
+                raw = body.lower()
+                if _RE_THROTTLED.search(raw):
+                    # le compte Discord est throttlé (trop de changements de pseudo)
+                    # → ce n'est PAS "pris", c'est un faux positif — on renvoie None
+                    _mark_token_limited(token, 30)
+                    print(f"[DEBUG] pomelo {username} → ACCOUNT_THROTTLED (token ...{token[-6:]})", flush=True)
+                    if len(_USER_TOKENS) > 1 and _retry < 1:
+                        return await check_available(session, username, _retry=1)
+                    return "ACCOUNT_THROTTLED"
+                if _RE_TAKEN.search(raw) or '"code":30006' in raw or '"code": 30006' in raw:
+                    STATS["checked"] += 1
+                    return False  # réellement pris
+                # 4xx ambigu → inconnu plutôt que faux positif "pris"
+                print(f"[DEBUG] pomelo {username} → {r.status} ambigu : {body[:120]}", flush=True)
+                return None
+
     except Exception as ex:
         LAST_POMELO.update({"status": None, "body": f"{type(ex).__name__}: {ex}", "ts": time.time()})
         print(f"[DEBUG] pomelo exception: {ex}", flush=True)
+        # retry automatique une fois sur erreur réseau transitoire
+        if _retry < 1:
+            await asyncio.sleep(0.6)
+            return await check_available(session, username, _retry=1)
     return None
 
 
@@ -1216,6 +1323,9 @@ async def _scan_engine(candidates, max_results, msg, flag, label, color,
             deduped.append(t)
             seen_this_run.add(t)
     candidates = deduped
+    # ── Shuffle (porté depuis SearchTag) : chaque scan explore un ordre ───────
+    # différent, évite de retomber sur les mêmes candidats quand une limite coupe
+    random.shuffle(candidates)
     # ──────────────────────────────────────────────────────────────────────────
 
     found = []
@@ -1239,6 +1349,13 @@ async def _scan_engine(candidates, max_results, msg, flag, label, color,
             if result == "RATE_LIMITED":
                 limited = True
                 return
+            # ACCOUNT_THROTTLED (porté depuis SearchTag) : le compte Discord est
+            # throttlé sur les changements de pseudo — ce n'est pas "pris", c'est
+            # un faux positif. On ne cache pas le résultat et on ne le compte pas.
+            if result == "ACCOUNT_THROTTLED":
+                return  # skip silencieux — pas de cache, pas de compteur
+            if result is None:
+                return  # erreur réseau / inconnu — pas de cache non plus
             checked += 1
             # Mémorise le résultat — pris ou libre, on ne re-vérifie pas
             CHECKED_CACHE.add(cache_key(target))
@@ -3369,7 +3486,10 @@ async def cmd_config(ctx):
     e.add_field(name="🔢  MAX_RESULTS", value=f"`{CONFIG['max_results']}`", inline=True)
     e.add_field(name="⏱️  CHECK_DELAY", value=f"`{CONFIG['check_delay']}s`", inline=True)
     e.add_field(name="🔀  PARALLEL", value=f"`{CONFIG['parallel']}`", inline=True)
-    e.set_footer(text="meanings · config · +setmax/setdelay/setparallel pour modifier (admin)")
+    dict_state = "✅ ON" if CONFIG.get("dict_only", True) else "❌ OFF"
+    e.add_field(name="📖  DICT_ONLY", value=f"`{dict_state}`", inline=True)
+    e.add_field(name="🔄  TOKENS", value=f"`{len(_USER_TOKENS)}` token(s)", inline=True)
+    e.set_footer(text="meanings · config · +setmax/setdelay/setparallel/dictonly pour modifier")
     await ctx.send(embed=e)
 
 
@@ -3500,6 +3620,54 @@ async def cmd_setparallel(ctx, n: int = None):
         await ctx.send(embed=_usage("setparallel <1-20>")); return
     CONFIG["parallel"] = n
     await ctx.send(embed=make_embed("✅  Mis à jour", f"> PARALLEL = `{n}`", C["admin"]))
+
+
+@bot.command(name="dictonly", aliases=["dictionnaire", "dicomode"])
+async def cmd_dictonly(ctx, state: str = None):
+    """Active/désactive le mode dictionnaire pur (que des vrais mots, pas de combos)."""
+    if not is_owner(ctx): return await _deny(ctx)
+    if state is None:
+        # toggle
+        CONFIG["dict_only"] = not CONFIG.get("dict_only", True)
+    elif state.lower() in ("on", "true", "1", "oui"):
+        CONFIG["dict_only"] = True
+    elif state.lower() in ("off", "false", "0", "non"):
+        CONFIG["dict_only"] = False
+    else:
+        await ctx.send(embed=_usage("dictonly [on/off]")); return
+    icon = "✅" if CONFIG["dict_only"] else "❌"
+    desc = ("> Les scans ne renvoient que des **vrais mots de dictionnaire**."
+            if CONFIG["dict_only"] else
+            "> Les scans génèrent aussi des combos, suffixes numériques, etc.")
+    await ctx.send(embed=make_embed(f"📖  Mode dictionnaire : {icon}", desc, C["admin"]))
+
+
+@bot.command(name="scanfr")
+async def cmd_scanfr(ctx, limit: int = 15):
+    """Scan de vrais mots français uniquement (dictionnaire pur, pas de combo)."""
+    if not USER_TOKEN:
+        await ctx.send(embed=token_missing_embed()); return
+    await run_scan(ctx, ALL_FR, "Dico FR", C["fr"], "🇫🇷", limit=limit,
+                   min_len=3, max_len=16, speed=CONFIG["check_delay"])
+
+
+@bot.command(name="scanen")
+async def cmd_scanen(ctx, limit: int = 15):
+    """Scan de vrais mots anglais uniquement (dictionnaire pur, pas de combo)."""
+    if not USER_TOKEN:
+        await ctx.send(embed=token_missing_embed()); return
+    await run_scan(ctx, ALL_EN, "Dico EN", C["en"], "🇬🇧", limit=limit,
+                   min_len=3, max_len=16, speed=CONFIG["check_delay"])
+
+
+@bot.command(name="scandict", aliases=["scandico"])
+async def cmd_scandict(ctx, limit: int = 15):
+    """Scan FR + EN : uniquement des vrais mots de dictionnaire."""
+    if not USER_TOKEN:
+        await ctx.send(embed=token_missing_embed()); return
+    combined = ALL_FR + ALL_EN
+    await run_scan(ctx, combined, "Dico FR+EN", C["mix"], "📖", limit=limit,
+                   min_len=3, max_len=16, speed=CONFIG["check_delay"])
 
 
 @bot.command(name="resetstats")
@@ -4242,6 +4410,65 @@ async def _web_options(request):
     return _json(request, {}, 204)
 
 
+# ── SYNC : config partagée bot ↔ site ────────────────────────────────────────
+async def _web_get_config(request):
+    """GET /api/config — le site lit la config live du bot."""
+    now = time.time()
+    tk_count = len(_USER_TOKENS)
+    active = sum(1 for t in _USER_TOKENS if _TOKEN_COOLDOWNS.get(t, 0) <= now)
+    payload = {
+        "dict_only":    CONFIG.get("dict_only", True),
+        "max_results":  CONFIG.get("max_results", MAX_RESULTS),
+        "check_delay":  CONFIG.get("check_delay", CHECK_DELAY),
+        "parallel":     CONFIG.get("parallel", PARALLEL),
+        "tokens_total": tk_count,
+        "tokens_active": active,
+        "words_fr":     len(ALL_FR),
+        "words_en":     len(ALL_EN),
+        "themes":       len(THEMES),
+        "stats":        dict(STATS),
+    }
+    return _json(request, payload)
+
+
+async def _web_set_config(request):
+    """POST /api/config — le site (admin) change la config du bot."""
+    if not _authorized(request):
+        return _json(request, {"error": "unauthorized"}, 403)
+    try:
+        data = await request.json()
+    except Exception:
+        return _json(request, {"error": "invalid json"}, 400)
+    changed = []
+    if "dict_only" in data and isinstance(data["dict_only"], bool):
+        CONFIG["dict_only"] = data["dict_only"]
+        changed.append(f"dict_only={data['dict_only']}")
+    if "max_results" in data and isinstance(data["max_results"], int) and 1 <= data["max_results"] <= 500:
+        CONFIG["max_results"] = data["max_results"]
+        changed.append(f"max_results={data['max_results']}")
+    if "check_delay" in data and isinstance(data["check_delay"], (int, float)) and 0 <= data["check_delay"] <= 30:
+        CONFIG["check_delay"] = data["check_delay"]
+        changed.append(f"check_delay={data['check_delay']}")
+    if "parallel" in data and isinstance(data["parallel"], int) and 1 <= data["parallel"] <= 20:
+        CONFIG["parallel"] = data["parallel"]
+        changed.append(f"parallel={data['parallel']}")
+    if not changed:
+        return _json(request, {"error": "nothing changed"}, 400)
+    return _json(request, {"ok": True, "changed": changed, "config": {
+        "dict_only": CONFIG["dict_only"], "max_results": CONFIG["max_results"],
+        "check_delay": CONFIG["check_delay"], "parallel": CONFIG["parallel"],
+    }})
+
+
+async def _web_get_stats(request):
+    """GET /api/stats — stats live du bot."""
+    return _json(request, {
+        "stats": dict(STATS),
+        "uptime": int(time.time() - _BOOT_TIME),
+        "tokens_total": len(_USER_TOKENS),
+    })
+
+
 async def _start_web():
     app = web.Application()
     app.router.add_get("/", _web_index)
@@ -4249,6 +4476,9 @@ async def _start_web():
     app.router.add_post("/api/scan", _web_scan)
     app.router.add_post("/api/osint", _web_osint)
     app.router.add_post("/api/redeem", _web_redeem)
+    app.router.add_get("/api/config", _web_get_config)
+    app.router.add_post("/api/config", _web_set_config)
+    app.router.add_get("/api/stats", _web_get_stats)
     app.router.add_options("/{tail:.*}", _web_options)
     runner = web.AppRunner(app)
     await runner.setup()
@@ -4337,12 +4567,31 @@ def _panel_embed():
                 value="> Respectez les CGU de Discord et des plateformes interrogées.\n"
                       "> Aucune donnée privée n'est collectée : uniquement des profils publics et la disponibilité de pseudos.",
                 inline=False)
-    e.add_field(name="🟢  Services",
-                value="```\n● En ligne\n```" if USER_TOKEN else "```\n● En ligne · check pseudos : USER_TOKEN manquant\n```",
-                inline=False)
+    # ── Services + tokens ──
+    tk_count = len(_USER_TOKENS)
+    tk_str = f" · {tk_count} token{'s' if tk_count > 1 else ''}" if tk_count else " · ⚠️ USER_TOKEN manquant"
+    svc_lines = f"● En ligne{tk_str}"
+    e.add_field(name="🟢  Services", value=f"```\n{svc_lines}\n```", inline=False)
+    # ── Config active ──
+    dict_mode = "✅ ON" if CONFIG.get("dict_only") else "❌ OFF"
+    cfg_lines = (
+        f"Mode dictionnaire : {dict_mode}\n"
+        f"Résultats max : {CONFIG.get('max_results', MAX_RESULTS)}\n"
+        f"Délai check : {CONFIG.get('check_delay', CHECK_DELAY)}s\n"
+        f"Parallèle : {CONFIG.get('parallel', PARALLEL)}"
+    )
+    e.add_field(name="⚙️  Configuration", value=f"```\n{cfg_lines}\n```", inline=False)
+    # ── Outils + wordlists ──
     e.add_field(name="📁  Outils",
                 value=f"```\nOSINT Profile · Username · Vanity · Rare\n{len(ALL_FR):,} mots FR · {len(ALL_EN):,} mots EN · {len(THEMES)} thèmes\n```",
                 inline=False)
+    # ── Rotation tokens ──
+    if tk_count > 1:
+        now = time.time()
+        active = sum(1 for t in _USER_TOKENS if _TOKEN_COOLDOWNS.get(t, 0) <= now)
+        e.add_field(name="🔄  Rotation tokens",
+                    value=f"```\n{active}/{tk_count} actifs · cooldown : {sum(1 for t in _USER_TOKENS if _TOKEN_COOLDOWNS.get(t, 0) > now)} en pause\n```",
+                    inline=False)
     e.set_footer(text=SITE_INVITE)
     e.set_image(url="attachment://searchtag_banner.jpg")
     return e
