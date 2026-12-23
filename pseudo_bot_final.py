@@ -21,6 +21,7 @@ import traceback
 from datetime import datetime, timezone
 from collections import defaultdict
 import io
+import json
 
 # ── Charsets de base (déplacés ici : utilisés dès la ligne ~1524) ──────────────
 _CHARS_ALPHA  = list("abcdefghijklmnopqrstuvwxyz")
@@ -662,7 +663,6 @@ def load_wordlist(path):
     words = set()
     with open(path, encoding="utf-8", errors="ignore") as f:
         if path.endswith(".json"):
-            import json
             try:
                 lines = json.load(f)
             except Exception as ex:
@@ -1067,7 +1067,10 @@ _conj_corpus: list[str] = []
 def _boot_conjugations():
     global _conj_corpus
     _conj_corpus = _build_conjugation_corpus()
-    # Injecte dans ALL_FR directement
+    print(f"[*] Conjugaisons prêtes : {len(_conj_corpus):,} formes")
+    _conj_ready.set()
+
+def _inject_conjugations():
     _before = len(ALL_FR)
     _existing = set(ALL_FR)
     for w in _conj_corpus:
@@ -1075,7 +1078,6 @@ def _boot_conjugations():
             ALL_FR.append(w)
             _existing.add(w)
     print(f"[*] ALL_FR étendu : {_before:,} → {len(ALL_FR):,} (+{len(ALL_FR)-_before:,} conjugaisons)")
-    _conj_ready.set()
 
 _threading.Thread(target=_boot_conjugations, daemon=True).start()
 
@@ -1320,9 +1322,8 @@ async def check_available(session, username, _retry=0):
 
             if r.status == 200:
                 STATS["checked"] += 1
-                import json as _json
                 try:
-                    data = _json.loads(body)
+                    data = json.loads(body)
                 except Exception:
                     data = {}
                 # Discord renvoie { taken: true/false } — vérifie les deux clés
@@ -1343,8 +1344,7 @@ async def check_available(session, username, _retry=0):
             elif r.status == 429:
                 retry_s = float(r.headers.get("Retry-After", 3))
                 try:
-                    import json as _j
-                    retry_s = float(_j.loads(body).get("retry_after", retry_s))
+                    retry_s = float(json.loads(body).get("retry_after", retry_s))
                 except Exception:
                     pass
                 retry_s = min(retry_s, 60)
@@ -1608,13 +1608,18 @@ intents.message_content = True
 bot = commands.Bot(command_prefix=PREFIX, intents=intents, help_command=None)
 _watch_started = False
 _access_loop_started = False
+_conj_injected = False
 
 
 @bot.event
 async def on_ready():
-    global TOTAL_CMDS, _watch_started, _access_loop_started
+    global TOTAL_CMDS, _watch_started, _access_loop_started, _conj_injected
     TOTAL_CMDS = len(bot.commands)
     print(f"[*] {bot.user} connecté — meanings v4.0 — {TOTAL_CMDS} commandes")
+    if not _conj_injected:
+        _conj_injected = True
+        await asyncio.get_event_loop().run_in_executor(None, _conj_ready.wait)
+        _inject_conjugations()
     if not _watch_started:
         _watch_started = True
         bot.loop.create_task(watch_loop())
@@ -4639,6 +4644,10 @@ async def cmd_autosweep(ctx, action: str = "status", chunk: int = 500):
         _AUTO_STATE["running"] = False
         if _AUTO_STATE["task"]:
             _AUTO_STATE["task"].cancel()
+            try:
+                await _AUTO_STATE["task"]
+            except (asyncio.CancelledError, Exception):
+                pass
             _AUTO_STATE["task"] = None
 
         off = _ALL_STATE["offset"]
@@ -4714,8 +4723,16 @@ def _ip(request):
     return (fwd.split(",")[0].strip() if fwd else request.remote) or "?"
 
 
+_web_hits_cleanup = 0.0
+
 def _rate_ok(request):
+    global _web_hits_cleanup
     now, ip = time.time(), _ip(request)
+    if now - _web_hits_cleanup > 300:
+        _web_hits_cleanup = now
+        stale = [k for k, v in _web_hits.items() if not v or now - v[-1] > WEB_RATE_WIN]
+        for k in stale:
+            del _web_hits[k]
     hits = [t for t in _web_hits[ip] if now - t < WEB_RATE_WIN]
     if len(hits) >= WEB_RATE_MAX:
         _web_hits[ip] = hits
@@ -4840,6 +4857,8 @@ async def _web_options(request):
 # ── SYNC : config partagée bot ↔ site ────────────────────────────────────────
 async def _web_get_config(request):
     """GET /api/config — le site lit la config live du bot."""
+    if not _authorized(request):
+        return _json(request, {"error": "unauthorized"}, 403)
     now = time.time()
     tk_count = len(_USER_TOKENS)
     active = sum(1 for t in _USER_TOKENS if _TOKEN_COOLDOWNS.get(t, 0) <= now)
@@ -4889,6 +4908,8 @@ async def _web_set_config(request):
 
 async def _web_get_stats(request):
     """GET /api/stats — stats live du bot."""
+    if not _authorized(request):
+        return _json(request, {"error": "unauthorized"}, 403)
     return _json(request, {
         "stats": dict(STATS),
         "uptime": int(time.time() - _BOOT_TIME),
@@ -5039,11 +5060,10 @@ _OSINT_UA = {
 
 async def _http(s, method, url, **kw):
     """→ (status, json|None, texte). status=None si erreur réseau / timeout."""
-    import json as _j
     try:
         async with s.request(method, url, timeout=aiohttp.ClientTimeout(total=7), **kw) as r:
             text = await r.text()
-            try: data = _j.loads(text)
+            try: data = json.loads(text)
             except Exception: data = None
             return r.status, data, text[:5000]
     except Exception:
@@ -6636,18 +6656,18 @@ def load_access_keys():
     if not os.path.exists(ACCESS_KEYS_FILE):
         return {}
     try:
-        import json as _json
         with open(ACCESS_KEYS_FILE, encoding="utf-8") as f:
-            return _json.load(f)
+            return json.load(f)
     except Exception as ex:
         print(f"[WARN] access_keys illisible : {ex}", flush=True)
         return {}
 
 
+_keys_lock = asyncio.Lock()
+
 def save_access_keys(data):
-    import json as _json
     with open(ACCESS_KEYS_FILE, "w", encoding="utf-8") as f:
-        _json.dump(data, f, indent=2)
+        json.dump(data, f, indent=2)
 
 
 def generate_access_key(tier):
@@ -6682,14 +6702,15 @@ async def cmd_genkey(ctx, tier: str = None, count: int = 1):
         await ctx.send(embed=make_embed("⚠️  Tier invalide",
             f"> Tiers valides : `{'`, `'.join(ACCESS_TIERS)}`", C["warn"])); return
     count = max(1, min(count, 20))
-    keys = load_access_keys()
-    new_keys = []
-    for _ in range(count):
-        k = generate_access_key(t)
-        keys[k] = {"tier": t, "used": False, "used_by": None, "used_via": None,
-                   "redeemed_at": None, "expires_at": None}
-        new_keys.append(k)
-    save_access_keys(keys)
+    async with _keys_lock:
+        keys = load_access_keys()
+        new_keys = []
+        for _ in range(count):
+            k = generate_access_key(t)
+            keys[k] = {"tier": t, "used": False, "used_by": None, "used_via": None,
+                       "redeemed_at": None, "expires_at": None}
+            new_keys.append(k)
+        save_access_keys(keys)
     lines = "\n".join(f"> `{k}`" for k in new_keys)
     label = ACCESS_TIERS[t]["label"]
     try:
@@ -6740,30 +6761,31 @@ async def cmd_redeem_access(ctx, key: str = None):
     """Active une clé sur Discord (attribue le rôle). Usage: +activer <clé>"""
     if not key:
         await ctx.send(embed=_usage("activer <clé>")); return
-    keys = load_access_keys()
-    key = key.strip().upper()
-    entry = keys.get(key)
-    if not entry:
-        await ctx.send(embed=make_embed("❌  Clé invalide", "", C["error"])); return
-    if entry["used"]:
-        await ctx.send(embed=make_embed("❌  Déjà utilisée", "", C["error"])); return
+    async with _keys_lock:
+        keys = load_access_keys()
+        key = key.strip().upper()
+        entry = keys.get(key)
+        if not entry:
+            await ctx.send(embed=make_embed("❌  Clé invalide", "", C["error"])); return
+        if entry["used"]:
+            await ctx.send(embed=make_embed("❌  Déjà utilisée", "", C["error"])); return
 
-    tier = entry["tier"]
-    expires_at = _access_expiry(tier)
-    role_id = _access_role_id(tier)
-    role_given = False
-    if ctx.guild and role_id:
-        role = ctx.guild.get_role(role_id)
-        if role:
-            try:
-                await ctx.author.add_roles(role, reason=f"Clé d'accès {tier}")
-                role_given = True
-            except discord.Forbidden:
-                pass
+        tier = entry["tier"]
+        expires_at = _access_expiry(tier)
+        role_id = _access_role_id(tier)
+        role_given = False
+        if ctx.guild and role_id:
+            role = ctx.guild.get_role(role_id)
+            if role:
+                try:
+                    await ctx.author.add_roles(role, reason=f"Clé d'accès {tier}")
+                    role_given = True
+                except discord.Forbidden:
+                    pass
 
-    entry.update({"used": True, "used_by": ctx.author.id, "used_via": "discord",
-                 "redeemed_at": datetime.utcnow().isoformat() + "Z", "expires_at": expires_at})
-    save_access_keys(keys)
+        entry.update({"used": True, "used_by": ctx.author.id, "used_via": "discord",
+                     "redeemed_at": datetime.utcnow().isoformat() + "Z", "expires_at": expires_at})
+        save_access_keys(keys)
 
     label = ACCESS_TIERS[tier]["label"]
     desc = f"> Accès **{label}** activé"
@@ -6833,17 +6855,18 @@ async def _web_redeem(request):
     raw_key = (data.get("key") or "").strip().upper()
     if not raw_key:
         return _json(request, {"error": "key required"}, 400)
-    keys = load_access_keys()
-    entry = keys.get(raw_key)
-    if not entry:
-        return _json(request, {"error": "INVALID_KEY"}, 404)
-    if entry["used"]:
-        return _json(request, {"error": "ALREADY_USED"}, 409)
-    tier = entry["tier"]
-    expires_at = _access_expiry(tier)
-    entry.update({"used": True, "used_by": None, "used_via": "site",
-                 "redeemed_at": datetime.utcnow().isoformat() + "Z", "expires_at": expires_at})
-    save_access_keys(keys)
+    async with _keys_lock:
+        keys = load_access_keys()
+        entry = keys.get(raw_key)
+        if not entry:
+            return _json(request, {"error": "INVALID_KEY"}, 404)
+        if entry["used"]:
+            return _json(request, {"error": "ALREADY_USED"}, 409)
+        tier = entry["tier"]
+        expires_at = _access_expiry(tier)
+        entry.update({"used": True, "used_by": f"site:{_ip(request)}", "used_via": "site",
+                     "redeemed_at": datetime.utcnow().isoformat() + "Z", "expires_at": expires_at})
+        save_access_keys(keys)
     return _json(request, {"ok": True, "tier": tier, "label": ACCESS_TIERS[tier]["label"],
                            "expires_at": expires_at})
 # ═══════════════════════════════════════════════════════════════════════════════
