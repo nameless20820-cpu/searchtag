@@ -4923,6 +4923,12 @@ async def _start_web():
     app.router.add_get("/health", _web_health)
     app.router.add_post("/api/scan", _web_scan)
     app.router.add_post("/api/osint", _web_osint)
+    app.router.add_post("/api/badge", _web_badge)
+    app.router.add_post("/api/pay", _web_pay)
+    app.router.add_get("/api/pay/status", _web_pay_status)
+    app.router.add_post("/api/pay/list", _web_pay_list)
+    app.router.add_post("/api/pay/confirm", _web_pay_confirm)
+    app.router.add_post("/api/pay/deny", _web_pay_deny)
     app.router.add_post("/api/redeem", _web_redeem)
     app.router.add_get("/api/config", _web_get_config)
     app.router.add_post("/api/config", _web_set_config)
@@ -6621,6 +6627,20 @@ BANNER_B64 = (
 #  🔑 CLÉS D'ACCÈS — vendre l'accès payant (Discord + site) via des clés
 # ═══════════════════════════════════════════════════════════════════════════════
 ACCESS_KEYS_FILE = "access_keys.json"
+PENDING_PAY_FILE = "pending_payments.json"
+
+def load_pending_payments():
+    if not os.path.exists(PENDING_PAY_FILE):
+        return {}
+    try:
+        with open(PENDING_PAY_FILE, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+def save_pending_payments(data):
+    with open(PENDING_PAY_FILE, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2)
 
 ACCESS_TIERS = {
     "week":     {"label": "1 semaine",      "days": 7,    "role_env": "ROLE_WEEK_ID"},
@@ -6846,6 +6866,192 @@ async def access_expiry_loop():
                 save_access_keys(keys)
         except Exception as ex:
             print(f"[WARN] access_expiry_loop : {ex}", flush=True)
+
+
+@bot.command(name="confirm")
+async def cmd_confirm(ctx, txid_prefix: str = None):
+    """Confirme un paiement et génère une clé. Usage: +confirm <txid ou début>"""
+    if not is_owner(ctx): return await _deny(ctx)
+    if not txid_prefix:
+        return await ctx.send(embed=make_embed("❌", "`+confirm <txid>`", C["warn"]))
+    pending = load_pending_payments()
+    matches = [k for k in pending if k.startswith(txid_prefix.lower()) and pending[k].get("status") == "pending"]
+    if not matches:
+        return await ctx.send(embed=make_embed("❌", "Aucun paiement pending pour ce TXID.", C["warn"]))
+    if len(matches) > 1:
+        return await ctx.send(embed=make_embed("⚠️", f"{len(matches)} matchs — donne plus de caractères.", C["warn"]))
+    txid = matches[0]
+    entry = pending[txid]
+    tier = entry["tier"]
+    async with _keys_lock:
+        keys = load_access_keys()
+        key = generate_access_key(tier)
+        keys[key] = {"tier": tier, "used": False, "created_at": datetime.utcnow().isoformat() + "Z",
+                     "source": "payment", "txid": txid}
+        save_access_keys(keys)
+    entry["status"] = "confirmed"
+    entry["key"] = key
+    entry["confirmed_at"] = datetime.utcnow().isoformat() + "Z"
+    save_pending_payments(pending)
+    label = ACCESS_TIERS[tier]["label"]
+    e = discord.Embed(title="✅ Paiement confirmé", color=0x22c55e)
+    e.add_field(name="TXID", value=f"`{txid[:16]}...`", inline=False)
+    e.add_field(name="Tier", value=label, inline=True)
+    e.add_field(name="Clé", value=f"`{key}`", inline=False)
+    await ctx.send(embed=e)
+
+
+@bot.command(name="deny")
+async def cmd_deny(ctx, txid_prefix: str = None):
+    """Refuse un paiement. Usage: +deny <txid ou début>"""
+    if not is_owner(ctx): return await _deny(ctx)
+    if not txid_prefix:
+        return await ctx.send(embed=make_embed("❌", "`+deny <txid>`", C["warn"]))
+    pending = load_pending_payments()
+    matches = [k for k in pending if k.startswith(txid_prefix.lower()) and pending[k].get("status") == "pending"]
+    if not matches:
+        return await ctx.send(embed=make_embed("❌", "Aucun paiement pending pour ce TXID.", C["warn"]))
+    if len(matches) > 1:
+        return await ctx.send(embed=make_embed("⚠️", f"{len(matches)} matchs — donne plus de caractères.", C["warn"]))
+    txid = matches[0]
+    pending[txid]["status"] = "denied"
+    pending[txid]["denied_at"] = datetime.utcnow().isoformat() + "Z"
+    save_pending_payments(pending)
+    await ctx.send(embed=make_embed("🚫 Paiement refusé", f"`{txid[:16]}...`", C["warn"]))
+
+
+@bot.command(name="payments", aliases=["pending"])
+async def cmd_payments(ctx):
+    """Liste les paiements en attente. Usage: +payments"""
+    if not is_owner(ctx): return await _deny(ctx)
+    pending = load_pending_payments()
+    plist = [(k, v) for k, v in pending.items() if v.get("status") == "pending"]
+    if not plist:
+        return await ctx.send(embed=make_embed("💰", "Aucun paiement en attente.", C["info"]))
+    e = discord.Embed(title=f"💰 {len(plist)} paiement(s) en attente", color=0xf59e0b)
+    for txid, v in plist[:10]:
+        label = ACCESS_TIERS.get(v.get("tier", ""), {}).get("label", v.get("tier", "?"))
+        e.add_field(name=f"`{txid[:16]}...`",
+                     value=f"{label} · {v.get('amount','?')} LTC\n{v.get('created_at','?')[:16]}",
+                     inline=False)
+    if len(plist) > 10:
+        e.set_footer(text=f"... et {len(plist)-10} autres")
+    await ctx.send(embed=e)
+
+
+async def _web_badge(request):
+    """Lookup Discord user badges via bot token."""
+    data, err = await _guard(request)
+    if err: return err
+    uid = (data.get("user_id") or "").strip()
+    if not uid or not uid.isdigit():
+        return _json(request, {"error": "user_id invalide"}, 400)
+    try:
+        user = await bot.fetch_user(int(uid))
+        return _json(request, {"ok": True, "username": user.name, "id": str(user.id),
+                               "public_flags": user.public_flags.value if user.public_flags else 0,
+                               "avatar": str(user.avatar) if user.avatar else None,
+                               "bot": user.bot, "created_at": user.created_at.isoformat()})
+    except discord.NotFound:
+        return _json(request, {"error": "User not found"}, 404)
+    except Exception as ex:
+        return _json(request, {"error": str(ex)}, 500)
+
+
+async def _web_pay(request):
+    """Soumet un paiement TXID pour confirmation manuelle par l'owner."""
+    data, err = await _guard(request)
+    if err: return err
+    txid = (data.get("txid") or "").strip().lower()
+    tier = resolve_access_tier(data.get("tier") or "")
+    amount = data.get("amount") or "?"
+    if not txid or len(txid) != 64 or not all(c in "0123456789abcdef" for c in txid):
+        return _json(request, {"error": "TXID invalide (64 hex)"}, 400)
+    if not tier:
+        return _json(request, {"error": "Tier invalide"}, 400)
+    pending = load_pending_payments()
+    if txid in pending:
+        st = pending[txid].get("status", "pending")
+        if st == "confirmed":
+            return _json(request, {"status": "confirmed", "key": pending[txid].get("key", "")})
+        if st == "denied":
+            return _json(request, {"status": "denied"})
+        return _json(request, {"status": "pending"})
+    pending[txid] = {
+        "tier": tier, "amount": str(amount), "status": "pending",
+        "ip": _ip(request), "created_at": datetime.utcnow().isoformat() + "Z"
+    }
+    save_pending_payments(pending)
+    return _json(request, {"status": "pending"})
+
+
+async def _web_pay_status(request):
+    """Vérifie le statut d'un paiement soumis."""
+    txid = (request.query.get("txid") or "").strip().lower()
+    if not txid:
+        return _json(request, {"error": "txid required"}, 400)
+    pending = load_pending_payments()
+    entry = pending.get(txid)
+    if not entry:
+        return _json(request, {"status": "not_found"})
+    st = entry.get("status", "pending")
+    resp = {"status": st}
+    if st == "confirmed":
+        resp["key"] = entry.get("key", "")
+        resp["tier"] = entry.get("tier", "")
+        resp["label"] = ACCESS_TIERS.get(entry.get("tier", ""), {}).get("label", "")
+    return _json(request, resp)
+
+
+async def _web_pay_list(request):
+    """Liste les paiements en attente (admin)."""
+    data, err = await _guard(request)
+    if err: return err
+    pending = load_pending_payments()
+    plist = []
+    for txid, v in pending.items():
+        if v.get("status") != "pending":
+            continue
+        plist.append({"txid": txid, "tier": v.get("tier", "?"),
+                      "label": ACCESS_TIERS.get(v.get("tier", ""), {}).get("label", v.get("tier", "?")),
+                      "amount": v.get("amount", "?"), "created_at": v.get("created_at", "?")})
+    return _json(request, {"ok": True, "pending": plist})
+
+
+async def _web_pay_confirm(request):
+    """Confirme un paiement et génère une clé (admin)."""
+    data, err = await _guard(request)
+    if err: return err
+    txid = (data.get("txid") or "").strip().lower()
+    pending = load_pending_payments()
+    if txid not in pending or pending[txid].get("status") != "pending":
+        return _json(request, {"error": "Paiement non trouvé ou déjà traité"}, 404)
+    tier = pending[txid]["tier"]
+    async with _keys_lock:
+        keys = load_access_keys()
+        key = generate_access_key(tier)
+        keys[key] = {"tier": tier, "used": False, "created_at": datetime.utcnow().isoformat() + "Z",
+                     "source": "payment", "txid": txid}
+        save_access_keys(keys)
+    pending[txid]["status"] = "confirmed"
+    pending[txid]["key"] = key
+    pending[txid]["confirmed_at"] = datetime.utcnow().isoformat() + "Z"
+    save_pending_payments(pending)
+    return _json(request, {"ok": True, "key": key, "tier": tier})
+
+
+async def _web_pay_deny(request):
+    """Refuse un paiement (admin)."""
+    data, err = await _guard(request)
+    if err: return err
+    txid = (data.get("txid") or "").strip().lower()
+    pending = load_pending_payments()
+    if txid not in pending or pending[txid].get("status") != "pending":
+        return _json(request, {"error": "Paiement non trouvé ou déjà traité"}, 404)
+    pending[txid]["status"] = "denied"
+    pending[txid]["denied_at"] = datetime.utcnow().isoformat() + "Z"
+    save_pending_payments(pending)
+    return _json(request, {"ok": True})
 
 
 async def _web_redeem(request):
